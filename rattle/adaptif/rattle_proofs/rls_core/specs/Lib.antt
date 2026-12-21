@@ -1,0 +1,49 @@
+-- Exact rational (ℚ) matrix-algebra specifications for Recursive Least Squares (RLS):
+--   k_num   = P * x
+--   denom   = lambda + x^T * (P * x)
+--   k       = k_num / denom
+--   xt_p    = x^T * P
+--   P_{k+1} = (P_k - k * (x^T * P_k)) / lambda
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from RattleGenerated.Prelude use cond, eqb, ◌≡◌
+from reals.Rational.Rat use
+    ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌/◌ as ◌/ℚ◌, ◌≤◌ as ◌≤ℚ◌
+
+abbrev pub VecQ : Type 0
+VecQ = ℕ → ℚ
+
+abbrev pub MatQ : Type 0
+MatQ = ℕ → ℕ → ℚ
+
+abbrev pub sum_q : ℕ → (ℕ → ℚ) → ℚ
+sum_q zero _ = 𝟘
+sum_q (suc n) f = sum_q n f +ℚ f n
+
+abbrev pub IsSymmetricQ : ℕ → MatQ → Type 0
+IsSymmetricQ n p = (i j : ℕ) → i < n → j < n → p i j ≡ p j i
+
+abbrev pub quad_form_q : ℕ → MatQ → VecQ → ℚ
+quad_form_q n p x = sum_q n (λ i. sum_q n (λ j. x i *ℚ (p i j *ℚ x j)))
+
+abbrev pub IsPsdQ : ℕ → MatQ → Type 0
+IsPsdQ n p = (x : VecQ) → 𝟘 ≤ℚ quad_form_q n p x
+
+abbrev pub mat_diag_q : ℚ → MatQ
+mat_diag_q delta i j = cond (eqb i j) delta 𝟘
+
+abbrev pub rls_px_q : ℕ → MatQ → VecQ → VecQ
+rls_px_q n p x i = sum_q n (λ t. p i t *ℚ x t)
+
+abbrev pub rls_xt_p_q : ℕ → MatQ → VecQ → VecQ
+rls_xt_p_q n p x j = sum_q n (λ r. x r *ℚ p r j)
+
+abbrev pub rls_denom_q : ℕ → MatQ → VecQ → ℚ → ℚ
+rls_denom_q n p x lam = lam +ℚ sum_q n (λ i. x i *ℚ rls_px_q n p x i)
+
+abbrev pub rls_gain_q : ℕ → MatQ → VecQ → ℚ → VecQ
+rls_gain_q n p x lam i = rls_px_q n p x i /ℚ rls_denom_q n p x lam
+
+abbrev pub rls_p_next_q : ℕ → MatQ → VecQ → ℚ → MatQ
+rls_p_next_q n p x lam i j =
+    (p i j -ℚ rls_gain_q n p x lam i *ℚ rls_xt_p_q n p x j) /ℚ lam

@@ -1,0 +1,37 @@
+-- Exact rational (ℚ) specifications for LMS and NLMS adaptive filters:
+--   - Euclidean squared norm ||x||^2 = sum_{i=0}^{n-1} x_i^2
+--   - NLMS denominator eps + ||x||^2
+--   - LMS / NLMS weight update w' = w + alpha * e * x
+--   - A-priori error e = d - <w, x> and a-posteriori error e_post = d - <w', x>
+
+from Prim.Native.Nat use suc, zero, ℕ
+from reals.Rational.Rat use ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌/◌ as ◌/ℚ◌
+
+abbrev pub VecQ : Type 0
+VecQ = ℕ → ℚ
+
+abbrev pub sum_q : ℕ → (ℕ → ℚ) → ℚ
+sum_q zero _ = 𝟘
+sum_q (suc n) f = sum_q n f +ℚ f n
+
+abbrev pub dot_q : ℕ → VecQ → VecQ → ℚ
+dot_q n w x = sum_q n (λ i. w i *ℚ x i)
+
+abbrev pub norm_sq_q : ℕ → VecQ → ℚ
+norm_sq_q n x = sum_q n (λ i. x i *ℚ x i)
+
+abbrev pub nlms_denom_q : ℕ → ℚ → VecQ → ℚ
+nlms_denom_q n eps x = eps +ℚ norm_sq_q n x
+
+abbrev pub lms_weights_next_q : ℚ → ℚ → VecQ → VecQ → VecQ
+lms_weights_next_q alpha err w x i = w i +ℚ (alpha *ℚ err) *ℚ x i
+
+abbrev pub apriori_err_q : ℕ → ℚ → VecQ → VecQ → ℚ
+apriori_err_q n d w x = d -ℚ dot_q n w x
+
+abbrev pub aposteriori_err_q : ℕ → ℚ → VecQ → VecQ → ℚ → ℚ
+aposteriori_err_q n d w x alpha =
+    d -ℚ dot_q n (lms_weights_next_q alpha (apriori_err_q n d w x) w x) x
+
+abbrev pub nlms_step_q : ℕ → ℚ → ℚ → VecQ → ℚ
+nlms_step_q n mu eps x = mu /ℚ nlms_denom_q n eps x

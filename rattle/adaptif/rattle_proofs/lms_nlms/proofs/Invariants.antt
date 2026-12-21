@@ -1,0 +1,132 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.lms_nlms.crate.given use
+    lms_adapt_f32-given, lms_adapt_f64-given, nlms_adapt_f32-given, nlms_adapt_f64-given
+from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub lms_adapt_f64 {𝓁} : lms_adapt_f64-given {𝓁, _}
+lms_adapt_f64 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  wupd = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  wupd-measure = λ now. now.m - now.k;
+}
+
+abbrev pub lms_adapt_f32 {𝓁} : lms_adapt_f32-given {𝓁, _}
+lms_adapt_f32 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  wupd = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  wupd-measure = λ now. now.m - now.k;
+}
+
+abbrev pub nlms_adapt_f64 {𝓁} : nlms_adapt_f64-given {𝓁, _}
+nlms_adapt_f64 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  norm = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  norm-measure = λ now. now.m - now.k;
+  wupd = λ now.
+      (now.k2 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  wupd-measure = λ now. now.m - now.k2;
+}
+
+abbrev pub nlms_adapt_f32 {𝓁} : nlms_adapt_f32-given {𝓁, _}
+nlms_adapt_f32 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  norm = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  norm-measure = λ now. now.m - now.k;
+  wupd = λ now.
+      (now.k2 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  wupd-measure = λ now. now.m - now.k2;
+}

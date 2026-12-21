@@ -1,0 +1,127 @@
+-- Zero-axiom Formal Algebraic Theorems over ℚ for Recursive Least Squares (RLS):
+--   1. Arbitrary-dimension Symmetry Preservation (`rls_p_update_symmetric_general`):
+--        P_k symmetric → P_{k+1} = (P_k - k * x^T * P_k) / lambda symmetric
+--   2. Exact Quadratic-Form Denominator Identity (`rls_denom_eq_quad`):
+--        lambda + x^T * (P * x) ≡ lambda + quad_form_q n P x
+--   3. RLS Denominator Strict Positivity (`rls_denom_pos`):
+--        P PSD ∧ lambda > 0 → lambda + x^T * (P * x) > 0
+--   4. Diagonal Initialization Symmetry & PSD (`rls_init_symmetric`, `rls_init_psd`)
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.rls_core.specs use
+    IsPsdQ, IsSymmetricQ, MatQ, VecQ, mat_diag_q, quad_form_q, rls_denom_q, rls_p_next_q,
+    rls_px_q, rls_xt_p_q, sum_q
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, square, ◌&◌
+from RattleGenerated.Prelude use cond, eqb, false, inl, inr, true, ◌⊎◌
+from native.Rat use
+    <_of_<_of_≤, inv, mul_nonneg, ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌<◌ as ◌<ℚ◌,
+    ◌≤◌ as ◌≤ℚ◌, ≤_refl
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub sum_q_ext : (n : ℕ) (f g : ℕ → ℚ)
+    → ((k : ℕ) → k < n → f k ≡ g k)
+    → sum_q n f ≡ sum_q n g
+sum_q_ext zero _ _ _ = refl
+sum_q_ext (suc n) f g eq =
+    let ih = sum_q_ext n f g (λ k lt. eq k omega) in
+    let last = eq n omega in
+    λ t. ih t +ℚ last t
+
+pub sum_q_mul_l : (n : ℕ) (c : ℚ) (f : ℕ → ℚ)
+    → c *ℚ sum_q n f ≡ sum_q n (λ k. c *ℚ f k)
+sum_q_mul_l zero _ _ = ring (reify atom) unfold alike in tt
+sum_q_mul_l (suc n) c f =
+    let ih = sum_q_mul_l n c f in
+    (ring (reify atom) unfold alike in tt) ∙ ap (λ s. s +ℚ c *ℚ f n) ih
+
+pub sum_q_nonneg : (n : ℕ) (f : ℕ → ℚ)
+    → ((k : ℕ) → k < n → 𝟘 ≤ℚ f k)
+    → 𝟘 ≤ℚ sum_q n f
+sum_q_nonneg zero _ _ = ≤_refl 𝟘
+sum_q_nonneg (suc n) f hf =
+    let ih = sum_q_nonneg n f (λ k lt. hf k omega) in
+    let last = hf n omega in
+    lin (ih & last) (reify atom) unfold follows in tt
+
+-- Lemma: When P is symmetric, (x^T * P)_j ≡ (P * x)_j for all j < n
+pub rls_xt_p_eq_px : (n : ℕ) (p : MatQ) (x : VecQ)
+    → IsSymmetricQ n p
+    → (j : ℕ) → j < n
+    → rls_xt_p_q n p x j ≡ rls_px_q n p x j
+rls_xt_p_eq_px n p x p_sym j j_lt =
+    sum_q_ext n (λ r. x r *ℚ p r j) (λ t. p j t *ℚ x t) (λ r r_lt.
+        ap (λ v. x r *ℚ v) (p_sym r j r_lt j_lt)
+        ∙ ring (reify atom) unfold alike in tt)
+
+-- Theorem 1: RLS Inverse-Covariance Symmetry Preservation for ANY dimension n : ℕ
+--   P_k symmetric → P_{k+1} = (P_k - k * x^T * P_k) / lambda is symmetric!
+pub rls_p_update_symmetric_general : (n : ℕ) (p : MatQ) (x : VecQ) (lam : ℚ)
+    → IsSymmetricQ n p
+    → IsSymmetricQ n (rls_p_next_q n p x lam)
+rls_p_update_symmetric_general n p x lam p_sym i j i_lt j_lt =
+    let p_ij = p_sym i j i_lt j_lt in
+    let xtp_j = rls_xt_p_eq_px n p x p_sym j j_lt in
+    let xtp_i = rls_xt_p_eq_px n p x p_sym i i_lt in
+    let d = rls_denom_q n p x lam in
+    let pxi = rls_px_q n p x i in
+    let pxj = rls_px_q n p x j in
+    let s1 : rls_p_next_q n p x lam i j
+             ≡ (p j i -ℚ (pxi *ℚ inv d) *ℚ pxj) *ℚ inv lam =
+        λ t. (p_ij t -ℚ (pxi *ℚ inv d) *ℚ xtp_j t) *ℚ inv lam in
+    let s2 : (p j i -ℚ (pxi *ℚ inv d) *ℚ pxj) *ℚ inv lam
+             ≡ (p j i -ℚ (pxj *ℚ inv d) *ℚ pxi) *ℚ inv lam =
+        ring (reify atom) unfold alike in tt in
+    let s3 : (p j i -ℚ (pxj *ℚ inv d) *ℚ pxi) *ℚ inv lam
+             ≡ rls_p_next_q n p x lam j i =
+        λ t. (p j i -ℚ (pxj *ℚ inv d) *ℚ sym xtp_i t) *ℚ inv lam in
+    s1 ∙ s2 ∙ s3
+
+-- Theorem 2: RLS Denominator equals lambda + quad_form_q n P x
+pub rls_denom_eq_quad : (n : ℕ) (p : MatQ) (x : VecQ) (lam : ℚ)
+    → rls_denom_q n p x lam ≡ lam +ℚ quad_form_q n p x
+rls_denom_eq_quad n p x lam =
+    ap (λ s. lam +ℚ s)
+        (sum_q_ext n (λ i. x i *ℚ rls_px_q n p x i)
+            (λ i. sum_q n (λ j. x i *ℚ (p i j *ℚ x j)))
+            (λ i _. sum_q_mul_l n (x i) (λ j. p i j *ℚ x j)))
+
+-- Theorem 3: RLS Denominator Strict Positivity when P is PSD and lambda > 0
+pub rls_denom_pos : (n : ℕ) (p : MatQ) (x : VecQ) (lam : ℚ)
+    → IsPsdQ n p
+    → 𝟘 <ℚ lam
+    → 𝟘 <ℚ rls_denom_q n p x lam
+rls_denom_pos n p x lam p_psd h_lam =
+    let h_q : 𝟘 ≤ℚ quad_form_q n p x = p_psd x in
+    let h_le : lam ≤ℚ lam +ℚ quad_form_q n p x =
+        lin h_q (reify atom) unfold follows in tt in
+    let h_pos : 𝟘 <ℚ lam +ℚ quad_form_q n p x =
+        <_of_<_of_≤ 𝟘 lam (lam +ℚ quad_form_q n p x) h_lam h_le in
+    subst (λ v. 𝟘 <ℚ v) (sym (rls_denom_eq_quad n p x lam)) h_pos
+
+-- Theorem 4: Initial diagonal P_0 = delta * I is symmetric and PSD (for delta ≥ 0)
+pub rls_init_symmetric : (n : ℕ) (delta : ℚ) → IsSymmetricQ n (mat_diag_q delta)
+rls_init_symmetric _ delta i j _ _ =
+    let eq_sym : eqb i j ≡ eqb j i = grind in
+    ap (λ b. cond b delta 𝟘) eq_sym
+
+diag_term_nonneg : (delta : ℚ) → 𝟘 ≤ℚ delta → (i j : ℕ) (x : VecQ)
+    → 𝟘 ≤ℚ x i *ℚ (mat_diag_q delta i j *ℚ x j)
+diag_term_nonneg delta h_d i j x =
+    let cases : (eqb i j ≡ true × i ≡ j) ⊎ (eqb i j ≡ false) = grind in
+    elim cases [
+      inl eq_ij ↦
+        let s1 : x i *ℚ (mat_diag_q delta i j *ℚ x j) ≡ delta *ℚ (x i *ℚ x i) =
+            ap (λ b. x i *ℚ (cond b delta 𝟘 *ℚ x j)) eq_ij.0
+            ∙ ap (λ k. x i *ℚ (delta *ℚ x k)) (sym eq_ij.1)
+            ∙ (ring (reify atom) unfold alike in tt) in
+        subst (λ v. 𝟘 ≤ℚ v) (sym s1) (mul_nonneg delta (x i *ℚ x i) h_d (square (x i)))
+    | inr neq_ij ↦
+        let s1 : x i *ℚ (mat_diag_q delta i j *ℚ x j) ≡ 𝟘 =
+            ap (λ b. x i *ℚ (cond b delta 𝟘 *ℚ x j)) neq_ij
+            ∙ (ring (reify atom) unfold alike in tt) in
+        subst (λ v. 𝟘 ≤ℚ v) (sym s1) (≤_refl 𝟘)
+    ]
+
+pub rls_init_psd : (n : ℕ) (delta : ℚ) → 𝟘 ≤ℚ delta → IsPsdQ n (mat_diag_q delta)
+rls_init_psd n delta h_d x =
+    sum_q_nonneg n _ (λ i _. sum_q_nonneg n _ (λ j _. diag_term_nonneg delta h_d i j x))

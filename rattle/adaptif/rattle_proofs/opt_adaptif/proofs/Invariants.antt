@@ -1,0 +1,119 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.opt_adaptif.crate.given use
+    opt_lms_adapt_f32-given, opt_lms_adapt_f64-given, opt_nlms_adapt_f32-given,
+    opt_nlms_adapt_f64-given, opt_rls_adapt_f32-given, opt_rls_adapt_f64-given
+from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub opt_lms_adapt_f64 {𝓁} : opt_lms_adapt_f64-given {𝓁, _}
+opt_lms_adapt_f64 = record {
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (15 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+}
+
+abbrev pub opt_lms_adapt_f32 {𝓁} : opt_lms_adapt_f32-given {𝓁, _}
+opt_lms_adapt_f32 = record {
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (15 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+}
+
+abbrev pub opt_nlms_adapt_f64 {𝓁} : opt_nlms_adapt_f64-given {𝓁, _}
+opt_nlms_adapt_f64 = record {
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (15 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+}
+
+abbrev pub opt_nlms_adapt_f32 {𝓁} : opt_nlms_adapt_f32-given {𝓁, _}
+opt_nlms_adapt_f32 = record {
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (15 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 16)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+}
+
+abbrev pub opt_rls_adapt_f64 {𝓁} : opt_rls_adapt_f64-given {𝓁, _}
+opt_rls_adapt_f64 = record {
+  load_p = λ now.
+      (now.r_init ≤ 8)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  load_p-measure = λ now. 8 - now.r_init;
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (7 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+  store_p = λ now.
+      (now.r_st ≤ 8)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  store_p-measure = λ now. 8 - now.r_st;
+}
+
+abbrev pub opt_rls_adapt_f32 {𝓁} : opt_rls_adapt_f32-given {𝓁, _}
+opt_rls_adapt_f32 = record {
+  pre = λ now.
+      (now.n ≤ now.prefix_end)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  pre-measure = λ now. now.prefix_end - now.n;
+  hot = λ now.
+      (7 ≤ now.n)
+      × (now.n ≤ now.n_samples)
+      × (length now.weights.old ≡ 8)
+      × (length now.p_mat.old ≡ 64)
+      × (length now.kalman_gain.old ≡ 8)
+      × (length now.out.old ≡ now.n_samples);
+  hot-measure = λ now. now.n_samples - now.n;
+}

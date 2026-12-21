@@ -1,0 +1,607 @@
+{
+  "slug": "adaptif",
+  "upstream_repo": "https://github.com/bglid/adaptif",
+  "upstream_commit": "7262d25ed13706e39bffa565d0120e956cce12b9",
+  "upstream_version": "0.1.2-alpha.1",
+  "license": "MIT OR Apache-2.0",
+  "contract_regime": "B+C",
+  "contract_summary": "0 ULP between pure-Rust and Rattle kernels; tight f64/f32 parity vs upstream on LMS, NLMS, and RLS filters; IsFinite/NotNan; NLMS denominator positivity (eps + ||x||^2 > 0); RLS inverse-covariance symmetry and PSD.",
+  "format": "raw IEEE-754 little-endian binary (f64 or f32), no header",
+  "notes": [
+    "adaptif::filters::FilterBase::adapt(&InputSignal, &NoiseReference) returns err[n] = d[n] - y[n] (called cleaned_signal upstream) and updates internal weights accessible via weights().",
+    "Golden y[n] files are derived as d[n] - err[n] because NoiseEstimate is private in upstream adaptif, and upstream Lms/Nlms/Rls algorithm structs are pub(crate).",
+    "RLS InverseCorrMatrix P is private upstream; symmetry, Cholesky PSD, and denominator positivity are verified via a bit-exact diagnostic mirror asserted to match upstream adaptif::RlsFilter to 0 ULP on every sample's err and final weights."
+  ],
+  "prng": "SplitMix64",
+  "seeds": {
+    "sysid": "0xadaf1f0000010001",
+    "extreme": "0xadaf1f0000020002",
+    "long": "0xadaf1f0000030003"
+  },
+  "h_true_f64": [0.45, -0.32, 0.28, -0.15, 0.12, 0.08, -0.05, 0.03, 0, 0, 0, 0, 0, 0, 0, 0],
+  "default_window_sizes": {
+    "lms": 16,
+    "nlms": 16,
+    "rls": 8
+  },
+  "input_files": 22,
+  "golden_files": 108,
+  "cases": [
+    {
+      "name": "sysid",
+      "input_prefix": "inputs/sysid",
+      "description": "Noiseless FIR system-ID convergence (sample mode, 4096 samples)",
+      "samples": 4096,
+      "block_size": 1,
+      "mode": "sample",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 2e-2,
+          "f64": {
+            "y": "golden/sysid_lms_f64_y.bin",
+            "err": "golden/sysid_lms_f64_err.bin",
+            "w": "golden/sysid_lms_f64_w.bin",
+            "err_range": [-8.100702969882537e-1, 7.650548518572735e-1],
+            "y_range": [-1.1331397707503514e0, 1.0807038952254469e0],
+            "tail_mse": 4.0704059094607945e-20,
+            "max_weight_err": 1.0329515021112456e-12
+          },
+          "f32": {
+            "y": "golden/sysid_lms_f32_y.bin",
+            "err": "golden/sysid_lms_f32_err.bin",
+            "w": "golden/sysid_lms_f32_w.bin",
+            "err_range": [-8.10070276260376e-1, 7.650548815727234e-1],
+            "y_range": [-1.1331396102905273e0, 1.0807030200958252e0],
+            "tail_mse": 6.502135015120889e-14,
+            "max_weight_err": 2.980232238769531e-7
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/sysid_nlms_f64_y.bin",
+            "err": "golden/sysid_nlms_f64_err.bin",
+            "w": "golden/sysid_nlms_f64_w.bin",
+            "err_range": [-2.837302681697673e-1, 3.377550195188906e-1],
+            "y_range": [-1.1331794292256587e0, 1.0807038959646338e0],
+            "tail_mse": 6.793820029744238e-33,
+            "max_weight_err": 5.551115123125783e-17,
+            "min_denom": 3.6148860887587897e-1,
+            "max_denom": 9.252914859195416e0
+          },
+          "f32": {
+            "y": "golden/sysid_nlms_f32_y.bin",
+            "err": "golden/sysid_nlms_f32_err.bin",
+            "w": "golden/sysid_nlms_f32_w.bin",
+            "err_range": [-2.8373026847839355e-1, 3.37755024433136e-1],
+            "y_range": [-1.1331794261932373e0, 1.0807037353515625e0],
+            "tail_mse": 1.7308371333048492e-15,
+            "max_weight_err": 2.9802322387695313e-8,
+            "min_denom": 3.6148858070373535e-1,
+            "max_denom": 9.252914428710938e0
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/sysid_rls_f64_y.bin",
+            "err": "golden/sysid_rls_f64_err.bin",
+            "w": "golden/sysid_rls_f64_w.bin",
+            "err_range": [-3.7766152025562555e-1, 3.7723230609360503e-1],
+            "y_range": [-1.1321666551144112e0, 1.0805682797863145e0],
+            "tail_mse": 1.2723057473162204e-9,
+            "max_weight_err": 2.3850661925506333e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 1.3010426069826053e-18,
+            "p_max_asym_rel": 9.126133690630452e-17,
+            "p_final_diag_range": [3.1391216633103775e-3, 3.143965050046813e-3],
+            "min_denom": 1.0002502758084866e0,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.5966192756930884e-2
+          },
+          "f32": {
+            "y": "golden/sysid_rls_f32_y.bin",
+            "err": "golden/sysid_rls_f32_err.bin",
+            "w": "golden/sysid_rls_f32_w.bin",
+            "err_range": [-3.7766149640083313e-1, 3.772323727607727e-1],
+            "y_range": [-1.1321666240692139e0, 1.0805678367614746e0],
+            "tail_mse": 1.2807401530893665e-9,
+            "max_weight_err": 2.4020671844482422e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 5.820766091346741e-10,
+            "p_max_asym_rel": 4.4065454419236294e-8,
+            "p_final_diag_range": [3.1390837393701077e-3, 3.143924754112959e-3],
+            "min_denom": 1.000250220298767e0,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.596586103067132e-2
+          }
+        }
+      }
+    },
+    {
+      "name": "sysid_block4",
+      "input_prefix": "inputs/sysid",
+      "description": "Noiseless FIR system-ID convergence (block_size=4, 4096 samples)",
+      "samples": 4096,
+      "block_size": 4,
+      "mode": "block",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 2e-2,
+          "f64": {
+            "y": "golden/sysid_block4_lms_f64_y.bin",
+            "err": "golden/sysid_block4_lms_f64_err.bin",
+            "w": "golden/sysid_block4_lms_f64_w.bin",
+            "err_range": [-8.281789280227133e-1, 7.650446646826545e-1],
+            "y_range": [-1.1331421887043724e0, 1.080703895423327e0],
+            "tail_mse": 2.3394588318327888e-20,
+            "max_weight_err": 7.880918140301674e-13
+          },
+          "f32": {
+            "y": "golden/sysid_block4_lms_f32_y.bin",
+            "err": "golden/sysid_block4_lms_f32_err.bin",
+            "w": "golden/sysid_block4_lms_f32_w.bin",
+            "err_range": [-8.281789422035217e-1, 7.650446891784668e-1],
+            "y_range": [-1.1331419944763184e0, 1.0807031393051147e0],
+            "tail_mse": 7.4928283435021e-14,
+            "max_weight_err": 3.2782554626464844e-7
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/sysid_block4_nlms_f64_y.bin",
+            "err": "golden/sysid_block4_nlms_f64_err.bin",
+            "w": "golden/sysid_block4_nlms_f64_w.bin",
+            "err_range": [-3.167826091396795e-1, 3.753534014392284e-1],
+            "y_range": [-1.1331794292256587e0, 1.0807038959646338e0],
+            "tail_mse": 5.651420976205946e-34,
+            "max_weight_err": 3.036801890367177e-18,
+            "min_denom": 3.6148860887587897e-1,
+            "max_denom": 9.252914859195416e0
+          },
+          "f32": {
+            "y": "golden/sysid_block4_nlms_f32_y.bin",
+            "err": "golden/sysid_block4_nlms_f32_err.bin",
+            "w": "golden/sysid_block4_nlms_f32_w.bin",
+            "err_range": [-3.167826235294342e-1, 3.753533959388733e-1],
+            "y_range": [-1.1331794261932373e0, 1.0807037353515625e0],
+            "tail_mse": 1.6168663720186679e-15,
+            "max_weight_err": 2.9802322387695313e-8,
+            "min_denom": 3.6148858070373535e-1,
+            "max_denom": 9.252914428710938e0
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/sysid_block4_rls_f64_y.bin",
+            "err": "golden/sysid_block4_rls_f64_err.bin",
+            "w": "golden/sysid_block4_rls_f64_w.bin",
+            "err_range": [-3.5799324696395884e-1, 3.857569002588587e-1],
+            "y_range": [-1.1330149505924536e0, 1.0806653190687365e0],
+            "tail_mse": 1.8346381475003596e-10,
+            "max_weight_err": 8.128035123039501e-6,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 1.4094628242311558e-18,
+            "p_max_asym_rel": 9.888271188479029e-17,
+            "p_final_diag_range": [3.138907298616992e-3, 3.1442983543131593e-3],
+            "min_denom": 1.000249282592172e0,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.59641837577367e-2
+          },
+          "f32": {
+            "y": "golden/sysid_block4_rls_f32_y.bin",
+            "err": "golden/sysid_block4_rls_f32_err.bin",
+            "w": "golden/sysid_block4_rls_f32_w.bin",
+            "err_range": [-3.579932451248169e-1, 3.857569396495819e-1],
+            "y_range": [-1.1330147981643677e0, 1.0806654691696167e0],
+            "tail_mse": 1.8291439480797413e-10,
+            "max_weight_err": 8.404254913330078e-6,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 6.984919309616089e-10,
+            "p_max_asym_rel": 4.9003692852955145e-8,
+            "p_final_diag_range": [3.1388739589601755e-3, 3.144259564578533e-3],
+            "min_denom": 1.0002492666244507e0,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.596382892869423e-2
+          }
+        }
+      }
+    },
+    {
+      "name": "silence",
+      "input_prefix": "inputs/silence",
+      "description": "Exact zeros (1024 samples) — tests NLMS zero-input denominator safety",
+      "samples": 1024,
+      "block_size": 1,
+      "mode": "sample",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 2e-2,
+          "f64": {
+            "y": "golden/silence_lms_f64_y.bin",
+            "err": "golden/silence_lms_f64_err.bin",
+            "w": "golden/silence_lms_f64_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.5e-1
+          },
+          "f32": {
+            "y": "golden/silence_lms_f32_y.bin",
+            "err": "golden/silence_lms_f32_err.bin",
+            "w": "golden/silence_lms_f32_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.4999998807907104e-1
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/silence_nlms_f64_y.bin",
+            "err": "golden/silence_nlms_f64_err.bin",
+            "w": "golden/silence_nlms_f64_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.5e-1,
+            "min_denom": 1e-8,
+            "max_denom": 1e-8
+          },
+          "f32": {
+            "y": "golden/silence_nlms_f32_y.bin",
+            "err": "golden/silence_nlms_f32_err.bin",
+            "w": "golden/silence_nlms_f32_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.4999998807907104e-1,
+            "min_denom": 9.99999993922529e-9,
+            "max_denom": 9.99999993922529e-9
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/silence_rls_f64_y.bin",
+            "err": "golden/silence_rls_f64_err.bin",
+            "w": "golden/silence_rls_f64_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.5e-1,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 0.0,
+            "p_max_asym_rel": 0.0,
+            "p_final_diag_range": [2.785736641370488e0, 2.785736641370488e0],
+            "min_denom": 9.99e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 1.1366257929493775e0
+          },
+          "f32": {
+            "y": "golden/silence_rls_f32_y.bin",
+            "err": "golden/silence_rls_f32_err.bin",
+            "w": "golden/silence_rls_f32_w.bin",
+            "err_range": [0.0, 0.0],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.4999998807907104e-1,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 0.0,
+            "p_max_asym_rel": 0.0,
+            "p_final_diag_range": [2.785701036453247e0, 2.785701036453247e0],
+            "min_denom": 9.990000128746033e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 1.1366238374182884e0
+          }
+        }
+      }
+    },
+    {
+      "name": "impulse",
+      "input_prefix": "inputs/impulse",
+      "description": "Unit impulse excitation at n=0 (1024 samples), d=h_true*delta",
+      "samples": 1024,
+      "block_size": 1,
+      "mode": "sample",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 2e-2,
+          "f64": {
+            "y": "golden/impulse_lms_f64_y.bin",
+            "err": "golden/impulse_lms_f64_err.bin",
+            "w": "golden/impulse_lms_f64_w.bin",
+            "err_range": [-3.2e-1, 4.5e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.41e-1
+          },
+          "f32": {
+            "y": "golden/impulse_lms_f32_y.bin",
+            "err": "golden/impulse_lms_f32_err.bin",
+            "w": "golden/impulse_lms_f32_w.bin",
+            "err_range": [-3.199999928474426e-1, 4.4999998807907104e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 4.4099998846650124e-1
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/impulse_nlms_f64_y.bin",
+            "err": "golden/impulse_nlms_f64_err.bin",
+            "w": "golden/impulse_nlms_f64_w.bin",
+            "err_range": [-3.2e-1, 4.5e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 2.2500000224999997e-1,
+            "min_denom": 1e-8,
+            "max_denom": 1.00000001e0
+          },
+          "f32": {
+            "y": "golden/impulse_nlms_f32_y.bin",
+            "err": "golden/impulse_nlms_f32_err.bin",
+            "w": "golden/impulse_nlms_f32_w.bin",
+            "err_range": [-3.199999928474426e-1, 4.4999998807907104e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 2.2499999403953552e-1,
+            "min_denom": 9.99999993922529e-9,
+            "max_denom": 1e0
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/impulse_rls_f64_y.bin",
+            "err": "golden/impulse_rls_f64_err.bin",
+            "w": "golden/impulse_rls_f64_w.bin",
+            "err_range": [-3.2e-1, 4.5e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 2.2488744372186098e-1,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 0.0,
+            "p_max_asym_rel": 0.0,
+            "p_final_diag_range": [1.3872940895662644e0, 1.3921715381336184e0],
+            "min_denom": 9.99e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 8.021059663370256e-1
+          },
+          "f32": {
+            "y": "golden/impulse_rls_f32_y.bin",
+            "err": "golden/impulse_rls_f32_err.bin",
+            "w": "golden/impulse_rls_f32_w.bin",
+            "err_range": [-3.199999928474426e-1, 4.4999998807907104e-1],
+            "y_range": [0.0, 0.0],
+            "tail_mse": 0.0,
+            "max_weight_err": 2.248874455690384e-1,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 0.0,
+            "p_max_asym_rel": 0.0,
+            "p_final_diag_range": [1.3872758150100708e0, 1.392156720161438e0],
+            "min_denom": 9.990000128746033e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 8.021045822367456e-1
+          }
+        }
+      }
+    },
+    {
+      "name": "extreme",
+      "input_prefix": "inputs/extreme",
+      "description": "Bounded extreme dynamic range (2048 samples: +/-12 bursts, +/-1e-6 floor, zeros, Nyquist alternating wave)",
+      "samples": 2048,
+      "block_size": 1,
+      "mode": "sample",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 5e-4,
+          "f64": {
+            "y": "golden/extreme_lms_f64_y.bin",
+            "err": "golden/extreme_lms_f64_err.bin",
+            "w": "golden/extreme_lms_f64_w.bin",
+            "err_range": [-5.968042356109739e0, 7.041761741641952e0],
+            "y_range": [-1.4850039378027727e1, 1.5793896714370565e1],
+            "tail_mse": 4.5523179671029425e-6,
+            "max_weight_err": 2.3006212036160873e-5
+          },
+          "f32": {
+            "y": "golden/extreme_lms_f32_y.bin",
+            "err": "golden/extreme_lms_f32_err.bin",
+            "w": "golden/extreme_lms_f32_w.bin",
+            "err_range": [-5.968042373657227e0, 7.04176139831543e0],
+            "y_range": [-1.48500394821167e1, 1.579389762878418e1],
+            "tail_mse": 4.551007411907353e-6,
+            "max_weight_err": 2.3020009393803775e-5
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/extreme_nlms_f64_y.bin",
+            "err": "golden/extreme_nlms_f64_err.bin",
+            "w": "golden/extreme_nlms_f64_w.bin",
+            "err_range": [-1.163179296820675e1, 1.4156971109511321e1],
+            "y_range": [-1.870696290551612e1, 1.5840194800352666e1],
+            "tail_mse": 4.616390935750308e0,
+            "max_weight_err": 4.3208553900042264e-5,
+            "min_denom": 1e-8,
+            "max_denom": 2.30400000001e3
+          },
+          "f32": {
+            "y": "golden/extreme_nlms_f32_y.bin",
+            "err": "golden/extreme_nlms_f32_err.bin",
+            "w": "golden/extreme_nlms_f32_w.bin",
+            "err_range": [-1.1631792068481445e1, 1.4156970977783203e1],
+            "y_range": [-1.870696258544922e1, 1.5840195655822754e1],
+            "tail_mse": 4.616390389324008e0,
+            "max_weight_err": 4.324140536482446e-5,
+            "min_denom": 9.99999993922529e-9,
+            "max_denom": 2.304e3
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/extreme_rls_f64_y.bin",
+            "err": "golden/extreme_rls_f64_err.bin",
+            "w": "golden/extreme_rls_f64_w.bin",
+            "err_range": [-1.1026096367850586e0, 1.4512197017834252e0],
+            "y_range": [-1.4879531809901538e1, 1.583943020222952e1],
+            "tail_mse": 3.5845158090728235e-7,
+            "max_weight_err": 1.059551805032699e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 4.404571325722362e-20,
+            "p_max_asym_rel": 2.473028065271929e-16,
+            "p_final_diag_range": [8.315762479907187e-5, 8.598300583729798e-5],
+            "min_denom": 9.99e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.212727982526493e-3
+          },
+          "f32": {
+            "y": "golden/extreme_rls_f32_y.bin",
+            "err": "golden/extreme_rls_f32_err.bin",
+            "w": "golden/extreme_rls_f32_w.bin",
+            "err_range": [-1.102609634399414e0, 1.4512196779251099e0],
+            "y_range": [-1.4879531860351563e1, 1.5839428901672363e1],
+            "tail_mse": 3.58413974933482e-7,
+            "max_weight_err": 1.0609626770019531e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 2.9103830456733704e-11,
+            "p_max_asym_rel": 1.6340956008022103e-7,
+            "p_final_diag_range": [8.315710874740034e-5, 8.598241402069107e-5],
+            "min_denom": 9.990000128746033e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.21274881003588e-3
+          }
+        }
+      }
+    },
+    {
+      "name": "long",
+      "input_prefix": "inputs/long",
+      "description": "Long-horizon system-ID with 1e-3 measurement noise (32768 samples)",
+      "samples": 32768,
+      "block_size": 1,
+      "mode": "sample",
+      "filters": {
+        "lms": {
+          "window_size": 16,
+          "step_size": 2e-2,
+          "f64": {
+            "y": "golden/long_lms_f64_y.bin",
+            "err": "golden/long_lms_f64_err.bin",
+            "w": "golden/long_lms_f64_w.bin",
+            "err_range": [-5.958398638454003e-1, 7.009414958867073e-1],
+            "y_range": [-1.2643930405659285e0, 1.2187701362476115e0],
+            "tail_mse": 3.5535286939079776e-7,
+            "max_weight_err": 1.0530574240119606e-4
+          },
+          "f32": {
+            "y": "golden/long_lms_f32_y.bin",
+            "err": "golden/long_lms_f32_err.bin",
+            "w": "golden/long_lms_f32_w.bin",
+            "err_range": [-5.958398580551147e-1, 7.009415030479431e-1],
+            "y_range": [-1.2643927335739136e0, 1.218770146369934e0],
+            "tail_mse": 3.553518453861419e-7,
+            "max_weight_err": 1.0541081428527832e-4
+          }
+        },
+        "nlms": {
+          "window_size": 16,
+          "step_size": 5e-1,
+          "eps": 1e-8,
+          "f64": {
+            "y": "golden/long_nlms_f64_y.bin",
+            "err": "golden/long_nlms_f64_err.bin",
+            "w": "golden/long_nlms_f64_w.bin",
+            "err_range": [-2.4600123816091435e-1, 1.9290317942191376e-1],
+            "y_range": [-1.2646371686508442e0, 1.2189389810165416e0],
+            "tail_mse": 4.5360642345496865e-7,
+            "max_weight_err": 2.4675956269581967e-4,
+            "min_denom": 3.606432418576967e-2,
+            "max_denom": 1.0776478611046851e1
+          },
+          "f32": {
+            "y": "golden/long_nlms_f32_y.bin",
+            "err": "golden/long_nlms_f32_err.bin",
+            "w": "golden/long_nlms_f32_w.bin",
+            "err_range": [-2.460012435913086e-1, 1.9290313124656677e-1],
+            "y_range": [-1.2646368741989136e0, 1.218938946723938e0],
+            "tail_mse": 4.5360629049900674e-7,
+            "max_weight_err": 2.467334270477295e-4,
+            "min_denom": 3.606432303786278e-2,
+            "max_denom": 1.077647876739502e1
+          }
+        },
+        "rls": {
+          "window_size": 8,
+          "forgetting_factor": 9.99e-1,
+          "p_init_scale": 1e0,
+          "f64": {
+            "y": "golden/long_rls_f64_y.bin",
+            "err": "golden/long_rls_f64_err.bin",
+            "w": "golden/long_rls_f64_w.bin",
+            "err_range": [-3.8361413690191737e-1, 2.567789752413594e-1],
+            "y_range": [-1.2645166501552936e0, 1.2188530602111707e0],
+            "tail_mse": 3.366914190392549e-7,
+            "max_weight_err": 2.6997645144410942e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 1.3010426069826053e-18,
+            "p_max_asym_rel": 9.290540746496021e-17,
+            "p_final_diag_range": [2.9209593295925484e-3, 2.929866834077134e-3],
+            "min_denom": 9.998460604752901e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.3551552972518866e-2
+          },
+          "f32": {
+            "y": "golden/long_rls_f32_y.bin",
+            "err": "golden/long_rls_f32_err.bin",
+            "w": "golden/long_rls_f32_w.bin",
+            "err_range": [-3.836141526699066e-1, 2.567789554595947e-1],
+            "y_range": [-1.2645165920257568e0, 1.218853235244751e0],
+            "tail_mse": 3.3669193662500387e-7,
+            "max_weight_err": 2.6971101760864258e-5,
+            "shadow_bit_exact_vs_upstream": true,
+            "p_max_asym_abs": 1.0477378964424133e-9,
+            "p_max_asym_rel": 7.481747528728913e-8,
+            "p_final_diag_range": [2.92092259041965e-3, 2.929828129708767e-3],
+            "min_denom": 9.998460412025452e-1,
+            "p_psd_cholesky_ok": true,
+            "p_min_cholesky_pivot": 5.355121532428155e-2
+          }
+        }
+      }
+    }
+  ]
+}

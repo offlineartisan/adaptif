@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APP="$ROOT/dsp_flow/adaptif/gedk_app"
+PROTO="$ROOT/prototypes"
+
+echo "=== [1/6] Bazel proof & unit tests (0 axioms, --nocache_test_results) ==="
+! grep -rnE '^\s*(pub\s+)?(axiom|postulate)\b|\b(sorry|admit|unproved)\b|proved\s*=\s*False' "$PROTO/adaptif/"
+(cd "$PROTO" && bazel test //adaptif/... --nocache_test_results)
+(cd "$PROTO" && bazel build //adaptif:adaptif_bridge //adaptif:libadaptif_rattle.so)
+
+echo "=== [2/6] Disassembly audit (0 ud2 traps in proved kernels) ==="
+python3 - "$PROTO/bazel-bin/adaptif/libadaptif_rattle.so" <<'PY'
+import re, subprocess, sys
+out = subprocess.check_output(["objdump", "-d", sys.argv[1]], text=True)
+funcs, cur = {}, None
+for line in out.splitlines():
+    m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+    if m:
+        cur = m.group(1)
+        funcs[cur] = []
+    elif cur is not None:
+        funcs[cur].append(line)
+kernels = [k for k in sorted(funcs) if k.startswith(("lms_nlms::", "rls_core::", "opt_adaptif::"))]
+assert len(kernels) == 12, f"expected 12 kernels, found {len(kernels)}"
+for k in kernels:
+    body = "\n".join(funcs[k])
+    ud2 = len(re.findall(r"\bud2\b", body))
+    assert ud2 == 0, f"{k} contains {ud2} ud2 trap(s)"
+print(f"Verified 0 ud2 traps across all {len(kernels)} proved Rattle kernels.")
+PY
+
+echo "=== [3/6] cargo fmt --check ==="
+(cd "$APP" && cargo fmt --check)
+
+echo "=== [4/6] cargo test --offline --release (zero-Rattle pure Rust) ==="
+(cd "$APP" && cargo test --offline --release)
+
+echo "=== [5/6] cargo test --offline --release --features rattle ==="
+(cd "$APP" && cargo test --offline --release --features rattle)
+
+echo "=== [6/6] Parity across every ADAPTIF_RATTLE selector ==="
+for sel in rust lms rls all opt; do
+    echo "  -> ADAPTIF_RATTLE=$sel"
+    (cd "$APP" && ADAPTIF_RATTLE="$sel" cargo test --offline --release --features rattle --test oracle_parity)
+done
+
+echo "=== ALL ADAPTIF CHECKS PASSED ==="

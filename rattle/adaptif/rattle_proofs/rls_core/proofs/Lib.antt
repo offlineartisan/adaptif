@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Theorems
+
+pub from Rattle.rls_core.crate.proofs.Theorems use
+    rls_denom_eq_quad, rls_denom_pos, rls_init_psd, rls_init_symmetric,
+    rls_p_update_symmetric_general, rls_xt_p_eq_px
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use elements, lengths
+
+pub idx_lt_sq : (r c m : ℕ) → r < m → c < m → r * m + c < m * m
+idx_lt_sq r c m hr hc = grind (hr, hc)
+
+pub ruleset default_tactic = (with_elements, elements, lengths, idx_lt_sq)

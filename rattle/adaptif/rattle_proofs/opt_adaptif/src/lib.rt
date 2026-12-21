@@ -1,0 +1,1032 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized `#![total]` 0-axiom `adaptif` kernels (`0 ULP` exact IEEE-754 parity):
+//! 1. `opt_lms_adapt_f64` / `opt_lms_adapt_f32`: register-pinned reversed-weight AVX2 `f64x4` /
+//!    `f32x8` Sample-mode `M=16` fast paths with contiguous forward loads (zero ring-buffer wrap,
+//!    zero shuffles, hoisted `mu * err`, SIMD weight updates) + general fallback.
+//! 2. `opt_nlms_adapt_f64` / `opt_nlms_adapt_f32`: fused single-pass `y` + `norm_sq` exploiting
+//!    dual FP add pipes + register-pinned reversed weights + SIMD updates + general fallback.
+//! 3. `opt_rls_adapt_f64` / `opt_rls_adapt_f32`: single-pass fused `(P*x, x^T*P)` + row-major
+//!    SIMD `vdivpd`/`vdivps` rank-1 `P` update (`f32` keeps all 8 rows of `P` in 8 `ymm` regs)
+//!    + general fallback.
+
+use core::num::MaybeNan;
+use core::simd::prelude::*;
+use lms_nlms::{lms_adapt_f32, lms_adapt_f64, nlms_adapt_f32, nlms_adapt_f64};
+use rls_core::{rls_adapt_f32, rls_adapt_f64};
+
+#[inline(always)]
+fn mn64(x: f64) -> MaybeNan<f64> {
+    MaybeNan::<f64>::new(x)
+}
+
+#[inline(always)]
+fn to_f64(x: MaybeNan<f64>) -> f64 {
+    f64::from_bits(x.to_bits())
+}
+
+#[inline(always)]
+fn mn32(x: f32) -> MaybeNan<f32> {
+    MaybeNan::<f32>::new(x)
+}
+
+#[inline(always)]
+fn to_f32(x: MaybeNan<f32>) -> f32 {
+    f32::from_bits(x.to_bits())
+}
+
+#[inline(always)]
+fn sum4_rev_f64(acc: MaybeNan<f64>, v: f64x4) -> MaybeNan<f64> {
+    let a = v.to_array();
+    (((acc + mn64(a[3])) + mn64(a[2])) + mn64(a[1])) + mn64(a[0])
+}
+
+#[inline(always)]
+fn sum4_fwd_f64(acc: MaybeNan<f64>, v: f64x4) -> MaybeNan<f64> {
+    let a = v.to_array();
+    (((acc + mn64(a[0])) + mn64(a[1])) + mn64(a[2])) + mn64(a[3])
+}
+
+#[inline(always)]
+fn sum8_rev_f32(acc: MaybeNan<f32>, v: f32x8) -> MaybeNan<f32> {
+    let a = v.to_array();
+    let s1 = (((acc + mn32(a[7])) + mn32(a[6])) + mn32(a[5])) + mn32(a[4]);
+    (((s1 + mn32(a[3])) + mn32(a[2])) + mn32(a[1])) + mn32(a[0])
+}
+
+#[inline(always)]
+fn sum8_fwd_f32(acc: MaybeNan<f32>, v: f32x8) -> MaybeNan<f32> {
+    let a = v.to_array();
+    let s1 = (((acc + mn32(a[0])) + mn32(a[1])) + mn32(a[2])) + mn32(a[3]);
+    (((s1 + mn32(a[4])) + mn32(a[5])) + mn32(a[6])) + mn32(a[7])
+}
+
+#[inline(always)]
+fn tap_f64(noise_ref: &[f64], n: usize, k: usize) -> f64
+    requires n_ok { n < length noise_ref.now }
+{
+    if k <= n { noise_ref[n - k] } else { 0.0_f64 }
+}
+
+#[inline(always)]
+fn tap_f32(noise_ref: &[f32], n: usize, k: usize) -> f32
+    requires n_ok { n < length noise_ref.now }
+{
+    if k <= n { noise_ref[n - k] } else { 0.0_f32 }
+}
+
+#[inline(always)]
+fn store_row8_f32(p: &mut [f32], base: usize, row: f32x8)
+    requires base_ok { base + 8 ≤ length p.old }
+    ensures len_kept { length p.new ≡ length p.old }
+{
+    let a = row.to_array();
+    p[base] = a[0];
+    p[base + 1] = a[1];
+    p[base + 2] = a[2];
+    p[base + 3] = a[3];
+    p[base + 4] = a[4];
+    p[base + 5] = a[5];
+    p[base + 6] = a[6];
+    p[base + 7] = a[7];
+}
+
+// ============================================================================
+// 1. LMS f64 & f32 (M = 16 Sample-mode AVX2 register-pinned reversed-weight)
+// ============================================================================
+
+#[inline(never)]
+pub fn opt_lms_adapt_f64(
+    step_size: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 16 || block_size != 1 {
+        lms_adapt_f64(step_size, block_size, weights, input_signal, noise_ref, out);
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let mu = mn64(step_size);
+    let mut wr0 = f64x4::from_array([weights[3], weights[2], weights[1], weights[0]]);
+    let mut wr1 = f64x4::from_array([weights[7], weights[6], weights[5], weights[4]]);
+    let mut wr2 = f64x4::from_array([weights[11], weights[10], weights[9], weights[8]]);
+    let mut wr3 = f64x4::from_array([weights[15], weights[14], weights[13], weights[12]]);
+
+    let prefix_end = if n_samples < 15 { n_samples } else { 15 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let xr0 = f64x4::from_array([
+            tap_f64(noise_ref, n, 3),
+            tap_f64(noise_ref, n, 2),
+            tap_f64(noise_ref, n, 1),
+            tap_f64(noise_ref, n, 0),
+        ]);
+        let xr1 = f64x4::from_array([
+            tap_f64(noise_ref, n, 7),
+            tap_f64(noise_ref, n, 6),
+            tap_f64(noise_ref, n, 5),
+            tap_f64(noise_ref, n, 4),
+        ]);
+        let xr2 = f64x4::from_array([
+            tap_f64(noise_ref, n, 11),
+            tap_f64(noise_ref, n, 10),
+            tap_f64(noise_ref, n, 9),
+            tap_f64(noise_ref, n, 8),
+        ]);
+        let xr3 = f64x4::from_array([
+            tap_f64(noise_ref, n, 15),
+            tap_f64(noise_ref, n, 14),
+            tap_f64(noise_ref, n, 13),
+            tap_f64(noise_ref, n, 12),
+        ]);
+        let mut y = sum4_rev_f64(mn64(0.0_f64), wr0 * xr0);
+        y = sum4_rev_f64(y, wr1 * xr1);
+        y = sum4_rev_f64(y, wr2 * xr2);
+        y = sum4_rev_f64(y, wr3 * xr3);
+        let err = mn64(input_signal[n]) - y;
+        out[n] = to_f64(err);
+        let mu_e = f64x4::splat(to_f64(mu * err));
+        wr0 = wr0 + mu_e * xr0;
+        wr1 = wr1 + mu_e * xr1;
+        wr2 = wr2 + mu_e * xr2;
+        wr3 = wr3 + mu_e * xr3;
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let p0 = wr0 * f64x4::from_array([
+                noise_ref[n - 3],
+                noise_ref[n - 2],
+                noise_ref[n - 1],
+                noise_ref[n],
+            ]);
+            let mut y = sum4_rev_f64(mn64(0.0_f64), p0);
+            let p1 = wr1 * f64x4::from_array([
+                noise_ref[n - 7],
+                noise_ref[n - 6],
+                noise_ref[n - 5],
+                noise_ref[n - 4],
+            ]);
+            y = sum4_rev_f64(y, p1);
+            let p2 = wr2 * f64x4::from_array([
+                noise_ref[n - 11],
+                noise_ref[n - 10],
+                noise_ref[n - 9],
+                noise_ref[n - 8],
+            ]);
+            y = sum4_rev_f64(y, p2);
+            let p3 = wr3 * f64x4::from_array([
+                noise_ref[n - 15],
+                noise_ref[n - 14],
+                noise_ref[n - 13],
+                noise_ref[n - 12],
+            ]);
+            y = sum4_rev_f64(y, p3);
+            let err = mn64(input_signal[n]) - y;
+            out[n] = to_f64(err);
+            let mu_e = f64x4::splat(to_f64(mu * err));
+            wr0 = wr0 + mu_e * f64x4::from_array([
+                noise_ref[n - 3],
+                noise_ref[n - 2],
+                noise_ref[n - 1],
+                noise_ref[n],
+            ]);
+            wr1 = wr1 + mu_e * f64x4::from_array([
+                noise_ref[n - 7],
+                noise_ref[n - 6],
+                noise_ref[n - 5],
+                noise_ref[n - 4],
+            ]);
+            wr2 = wr2 + mu_e * f64x4::from_array([
+                noise_ref[n - 11],
+                noise_ref[n - 10],
+                noise_ref[n - 9],
+                noise_ref[n - 8],
+            ]);
+            wr3 = wr3 + mu_e * f64x4::from_array([
+                noise_ref[n - 15],
+                noise_ref[n - 14],
+                noise_ref[n - 13],
+                noise_ref[n - 12],
+            ]);
+            n += 1;
+        }
+    }
+
+    let a0 = wr0.to_array();
+    let a1 = wr1.to_array();
+    let a2 = wr2.to_array();
+    let a3 = wr3.to_array();
+    weights[0] = a0[3]; weights[1] = a0[2]; weights[2] = a0[1]; weights[3] = a0[0];
+    weights[4] = a1[3]; weights[5] = a1[2]; weights[6] = a1[1]; weights[7] = a1[0];
+    weights[8] = a2[3]; weights[9] = a2[2]; weights[10] = a2[1]; weights[11] = a2[0];
+    weights[12] = a3[3]; weights[13] = a3[2]; weights[14] = a3[1]; weights[15] = a3[0];
+}
+
+#[inline(never)]
+pub fn opt_lms_adapt_f32(
+    step_size: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 16 || block_size != 1 {
+        lms_adapt_f32(step_size, block_size, weights, input_signal, noise_ref, out);
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let mu = mn32(step_size);
+    let mut wr0 = f32x8::from_array([
+        weights[7], weights[6], weights[5], weights[4],
+        weights[3], weights[2], weights[1], weights[0],
+    ]);
+    let mut wr1 = f32x8::from_array([
+        weights[15], weights[14], weights[13], weights[12],
+        weights[11], weights[10], weights[9], weights[8],
+    ]);
+
+    let prefix_end = if n_samples < 15 { n_samples } else { 15 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let xr0 = f32x8::from_array([
+            tap_f32(noise_ref, n, 7), tap_f32(noise_ref, n, 6),
+            tap_f32(noise_ref, n, 5), tap_f32(noise_ref, n, 4),
+            tap_f32(noise_ref, n, 3), tap_f32(noise_ref, n, 2),
+            tap_f32(noise_ref, n, 1), tap_f32(noise_ref, n, 0),
+        ]);
+        let xr1 = f32x8::from_array([
+            tap_f32(noise_ref, n, 15), tap_f32(noise_ref, n, 14),
+            tap_f32(noise_ref, n, 13), tap_f32(noise_ref, n, 12),
+            tap_f32(noise_ref, n, 11), tap_f32(noise_ref, n, 10),
+            tap_f32(noise_ref, n, 9), tap_f32(noise_ref, n, 8),
+        ]);
+        let y = sum8_rev_f32(sum8_rev_f32(mn32(0.0_f32), wr0 * xr0), wr1 * xr1);
+        let err = mn32(input_signal[n]) - y;
+        out[n] = to_f32(err);
+        let mu_e = f32x8::splat(to_f32(mu * err));
+        wr0 = wr0 + mu_e * xr0;
+        wr1 = wr1 + mu_e * xr1;
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let p0 = wr0 * f32x8::from_array([
+                noise_ref[n - 7], noise_ref[n - 6], noise_ref[n - 5], noise_ref[n - 4],
+                noise_ref[n - 3], noise_ref[n - 2], noise_ref[n - 1], noise_ref[n],
+            ]);
+            let y0 = sum8_rev_f32(mn32(0.0_f32), p0);
+            let p1 = wr1 * f32x8::from_array([
+                noise_ref[n - 15], noise_ref[n - 14], noise_ref[n - 13], noise_ref[n - 12],
+                noise_ref[n - 11], noise_ref[n - 10], noise_ref[n - 9], noise_ref[n - 8],
+            ]);
+            let y = sum8_rev_f32(y0, p1);
+            let err = mn32(input_signal[n]) - y;
+            out[n] = to_f32(err);
+            let mu_e = f32x8::splat(to_f32(mu * err));
+            wr0 = wr0 + mu_e * f32x8::from_array([
+                noise_ref[n - 7], noise_ref[n - 6], noise_ref[n - 5], noise_ref[n - 4],
+                noise_ref[n - 3], noise_ref[n - 2], noise_ref[n - 1], noise_ref[n],
+            ]);
+            wr1 = wr1 + mu_e * f32x8::from_array([
+                noise_ref[n - 15], noise_ref[n - 14], noise_ref[n - 13], noise_ref[n - 12],
+                noise_ref[n - 11], noise_ref[n - 10], noise_ref[n - 9], noise_ref[n - 8],
+            ]);
+            n += 1;
+        }
+    }
+
+    let a0 = wr0.to_array();
+    let a1 = wr1.to_array();
+    weights[0] = a0[7]; weights[1] = a0[6]; weights[2] = a0[5]; weights[3] = a0[4];
+    weights[4] = a0[3]; weights[5] = a0[2]; weights[6] = a0[1]; weights[7] = a0[0];
+    weights[8] = a1[7]; weights[9] = a1[6]; weights[10] = a1[5]; weights[11] = a1[4];
+    weights[12] = a1[3]; weights[13] = a1[2]; weights[14] = a1[1]; weights[15] = a1[0];
+}
+
+// ============================================================================
+// 2. NLMS f64 & f32 (Fused dual-pipe y + norm_sq, register-pinned reversed w)
+// ============================================================================
+
+#[inline(never)]
+pub fn opt_nlms_adapt_f64(
+    step_size: f64,
+    eps: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 16 || block_size != 1 {
+        nlms_adapt_f64(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let mu = mn64(step_size);
+    let meps = mn64(eps);
+    let mut denom_last = *last_denom;
+
+    let mut wr0 = f64x4::from_array([weights[3], weights[2], weights[1], weights[0]]);
+    let mut wr1 = f64x4::from_array([weights[7], weights[6], weights[5], weights[4]]);
+    let mut wr2 = f64x4::from_array([weights[11], weights[10], weights[9], weights[8]]);
+    let mut wr3 = f64x4::from_array([weights[15], weights[14], weights[13], weights[12]]);
+
+    let prefix_end = if n_samples < 15 { n_samples } else { 15 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let xr0 = f64x4::from_array([
+            tap_f64(noise_ref, n, 3),
+            tap_f64(noise_ref, n, 2),
+            tap_f64(noise_ref, n, 1),
+            tap_f64(noise_ref, n, 0),
+        ]);
+        let xr1 = f64x4::from_array([
+            tap_f64(noise_ref, n, 7),
+            tap_f64(noise_ref, n, 6),
+            tap_f64(noise_ref, n, 5),
+            tap_f64(noise_ref, n, 4),
+        ]);
+        let xr2 = f64x4::from_array([
+            tap_f64(noise_ref, n, 11),
+            tap_f64(noise_ref, n, 10),
+            tap_f64(noise_ref, n, 9),
+            tap_f64(noise_ref, n, 8),
+        ]);
+        let xr3 = f64x4::from_array([
+            tap_f64(noise_ref, n, 15),
+            tap_f64(noise_ref, n, 14),
+            tap_f64(noise_ref, n, 13),
+            tap_f64(noise_ref, n, 12),
+        ]);
+        let p0 = wr0 * xr0;
+        let q0 = xr0 * xr0;
+        let p1 = wr1 * xr1;
+        let q1 = xr1 * xr1;
+        let p2 = wr2 * xr2;
+        let q2 = xr2 * xr2;
+        let p3 = wr3 * xr3;
+        let q3 = xr3 * xr3;
+
+        let mut y = sum4_rev_f64(mn64(0.0_f64), p0);
+        let mut nsq = sum4_rev_f64(mn64(0.0_f64), q0);
+        y = sum4_rev_f64(y, p1);
+        nsq = sum4_rev_f64(nsq, q1);
+        y = sum4_rev_f64(y, p2);
+        nsq = sum4_rev_f64(nsq, q2);
+        y = sum4_rev_f64(y, p3);
+        nsq = sum4_rev_f64(nsq, q3);
+
+        let err = mn64(input_signal[n]) - y;
+        out[n] = to_f64(err);
+        let denom = meps + nsq;
+        denom_last = to_f64(denom);
+        let step_norm = mu / denom;
+        let mu_e = f64x4::splat(to_f64(step_norm * err));
+        wr0 = wr0 + mu_e * xr0;
+        wr1 = wr1 + mu_e * xr1;
+        wr2 = wr2 + mu_e * xr2;
+        wr3 = wr3 + mu_e * xr3;
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let xr0 = f64x4::from_array([
+                noise_ref[n - 3],
+                noise_ref[n - 2],
+                noise_ref[n - 1],
+                noise_ref[n],
+            ]);
+            let mut nsq = sum4_rev_f64(mn64(0.0_f64), xr0 * xr0);
+            let mut y = sum4_rev_f64(mn64(0.0_f64), wr0 * xr0);
+
+            let xr1 = f64x4::from_array([
+                noise_ref[n - 7],
+                noise_ref[n - 6],
+                noise_ref[n - 5],
+                noise_ref[n - 4],
+            ]);
+            nsq = sum4_rev_f64(nsq, xr1 * xr1);
+            y = sum4_rev_f64(y, wr1 * xr1);
+
+            let xr2 = f64x4::from_array([
+                noise_ref[n - 11],
+                noise_ref[n - 10],
+                noise_ref[n - 9],
+                noise_ref[n - 8],
+            ]);
+            nsq = sum4_rev_f64(nsq, xr2 * xr2);
+            y = sum4_rev_f64(y, wr2 * xr2);
+
+            let xr3 = f64x4::from_array([
+                noise_ref[n - 15],
+                noise_ref[n - 14],
+                noise_ref[n - 13],
+                noise_ref[n - 12],
+            ]);
+            nsq = sum4_rev_f64(nsq, xr3 * xr3);
+            let denom = meps + nsq;
+            let step_norm = mu / denom;
+            y = sum4_rev_f64(y, wr3 * xr3);
+
+            let err = mn64(input_signal[n]) - y;
+            out[n] = to_f64(err);
+            denom_last = to_f64(denom);
+            let mu_e = f64x4::splat(to_f64(step_norm * err));
+            wr0 = wr0 + mu_e * f64x4::from_array([
+                noise_ref[n - 3],
+                noise_ref[n - 2],
+                noise_ref[n - 1],
+                noise_ref[n],
+            ]);
+            wr1 = wr1 + mu_e * f64x4::from_array([
+                noise_ref[n - 7],
+                noise_ref[n - 6],
+                noise_ref[n - 5],
+                noise_ref[n - 4],
+            ]);
+            wr2 = wr2 + mu_e * f64x4::from_array([
+                noise_ref[n - 11],
+                noise_ref[n - 10],
+                noise_ref[n - 9],
+                noise_ref[n - 8],
+            ]);
+            wr3 = wr3 + mu_e * xr3;
+            n += 1;
+        }
+    }
+
+    *last_denom = denom_last;
+    let a0 = wr0.to_array();
+    let a1 = wr1.to_array();
+    let a2 = wr2.to_array();
+    let a3 = wr3.to_array();
+    weights[0] = a0[3]; weights[1] = a0[2]; weights[2] = a0[1]; weights[3] = a0[0];
+    weights[4] = a1[3]; weights[5] = a1[2]; weights[6] = a1[1]; weights[7] = a1[0];
+    weights[8] = a2[3]; weights[9] = a2[2]; weights[10] = a2[1]; weights[11] = a2[0];
+    weights[12] = a3[3]; weights[13] = a3[2]; weights[14] = a3[1]; weights[15] = a3[0];
+}
+
+#[inline(never)]
+pub fn opt_nlms_adapt_f32(
+    step_size: f32,
+    eps: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 16 || block_size != 1 {
+        nlms_adapt_f32(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let mu = mn32(step_size);
+    let meps = mn32(eps);
+    let mut denom_last = *last_denom;
+
+    let mut wr0 = f32x8::from_array([
+        weights[7], weights[6], weights[5], weights[4],
+        weights[3], weights[2], weights[1], weights[0],
+    ]);
+    let mut wr1 = f32x8::from_array([
+        weights[15], weights[14], weights[13], weights[12],
+        weights[11], weights[10], weights[9], weights[8],
+    ]);
+
+    let prefix_end = if n_samples < 15 { n_samples } else { 15 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let xr0 = f32x8::from_array([
+            tap_f32(noise_ref, n, 7), tap_f32(noise_ref, n, 6),
+            tap_f32(noise_ref, n, 5), tap_f32(noise_ref, n, 4),
+            tap_f32(noise_ref, n, 3), tap_f32(noise_ref, n, 2),
+            tap_f32(noise_ref, n, 1), tap_f32(noise_ref, n, 0),
+        ]);
+        let xr1 = f32x8::from_array([
+            tap_f32(noise_ref, n, 15), tap_f32(noise_ref, n, 14),
+            tap_f32(noise_ref, n, 13), tap_f32(noise_ref, n, 12),
+            tap_f32(noise_ref, n, 11), tap_f32(noise_ref, n, 10),
+            tap_f32(noise_ref, n, 9), tap_f32(noise_ref, n, 8),
+        ]);
+        let q0 = xr0 * xr0;
+        let q1 = xr1 * xr1;
+        let p0 = wr0 * xr0;
+        let p1 = wr1 * xr1;
+        let nsq = sum8_rev_f32(sum8_rev_f32(mn32(0.0_f32), q0), q1);
+        let y = sum8_rev_f32(sum8_rev_f32(mn32(0.0_f32), p0), p1);
+        let err = mn32(input_signal[n]) - y;
+        out[n] = to_f32(err);
+        let denom = meps + nsq;
+        denom_last = to_f32(denom);
+        let step_norm = mu / denom;
+        let mu_e = f32x8::splat(to_f32(step_norm * err));
+        wr0 = wr0 + mu_e * xr0;
+        wr1 = wr1 + mu_e * xr1;
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let xr0 = f32x8::from_array([
+                noise_ref[n - 7], noise_ref[n - 6], noise_ref[n - 5], noise_ref[n - 4],
+                noise_ref[n - 3], noise_ref[n - 2], noise_ref[n - 1], noise_ref[n],
+            ]);
+            let nsq0 = sum8_rev_f32(mn32(0.0_f32), xr0 * xr0);
+            let y0 = sum8_rev_f32(mn32(0.0_f32), wr0 * xr0);
+            let xr1 = f32x8::from_array([
+                noise_ref[n - 15], noise_ref[n - 14], noise_ref[n - 13], noise_ref[n - 12],
+                noise_ref[n - 11], noise_ref[n - 10], noise_ref[n - 9], noise_ref[n - 8],
+            ]);
+            let nsq = sum8_rev_f32(nsq0, xr1 * xr1);
+            let denom = meps + nsq;
+            let step_norm = mu / denom;
+            let y = sum8_rev_f32(y0, wr1 * xr1);
+            let err = mn32(input_signal[n]) - y;
+            out[n] = to_f32(err);
+            denom_last = to_f32(denom);
+            let mu_e = f32x8::splat(to_f32(step_norm * err));
+            wr0 = wr0 + mu_e * f32x8::from_array([
+                noise_ref[n - 7], noise_ref[n - 6], noise_ref[n - 5], noise_ref[n - 4],
+                noise_ref[n - 3], noise_ref[n - 2], noise_ref[n - 1], noise_ref[n],
+            ]);
+            wr1 = wr1 + mu_e * xr1;
+            n += 1;
+        }
+    }
+
+    *last_denom = denom_last;
+    let a0 = wr0.to_array();
+    let a1 = wr1.to_array();
+    weights[0] = a0[7]; weights[1] = a0[6]; weights[2] = a0[5]; weights[3] = a0[4];
+    weights[4] = a0[3]; weights[5] = a0[2]; weights[6] = a0[1]; weights[7] = a0[0];
+    weights[8] = a1[7]; weights[9] = a1[6]; weights[10] = a1[5]; weights[11] = a1[4];
+    weights[12] = a1[3]; weights[13] = a1[2]; weights[14] = a1[1]; weights[15] = a1[0];
+}
+
+// ============================================================================
+// 3. RLS f64 & f32 (M = 8 Sample-mode fused (P*x, x^T*P) + SIMD P update)
+// ============================================================================
+
+#[inline(always)]
+fn rls8_step_f64(
+    lam: MaybeNan<f64>,
+    lam_v: f64x4,
+    x_arr: [f64; 8],
+    d_n: f64,
+    w_lo: &mut f64x4,
+    w_hi: &mut f64x4,
+    pl: &mut [f64x4; 8],
+    ph: &mut [f64x4; 8],
+    k_lo_out: &mut f64x4,
+    k_hi_out: &mut f64x4,
+    denom_last: &mut f64,
+) -> f64 {
+    let x_lo = f64x4::from_array([x_arr[0], x_arr[1], x_arr[2], x_arr[3]]);
+    let x_hi = f64x4::from_array([x_arr[4], x_arr[5], x_arr[6], x_arr[7]]);
+
+    let y = sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), *w_lo * x_lo), *w_hi * x_hi);
+    let err = mn64(d_n) - y;
+
+    // Fused single-pass computation of k_num = P * x AND xt_p = x^T * P
+    let mut xtp_lo = f64x4::splat(0.0_f64);
+    let mut xtp_hi = f64x4::splat(0.0_f64);
+
+    let pl0 = pl[0]; let ph0 = ph[0];
+    let kn0 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl0 * x_lo), ph0 * x_hi));
+    let xs0 = f64x4::splat(x_arr[0]);
+    xtp_lo = xtp_lo + xs0 * pl0; xtp_hi = xtp_hi + xs0 * ph0;
+
+    let pl1 = pl[1]; let ph1 = ph[1];
+    let kn1 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl1 * x_lo), ph1 * x_hi));
+    let xs1 = f64x4::splat(x_arr[1]);
+    xtp_lo = xtp_lo + xs1 * pl1; xtp_hi = xtp_hi + xs1 * ph1;
+
+    let pl2 = pl[2]; let ph2 = ph[2];
+    let kn2 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl2 * x_lo), ph2 * x_hi));
+    let xs2 = f64x4::splat(x_arr[2]);
+    xtp_lo = xtp_lo + xs2 * pl2; xtp_hi = xtp_hi + xs2 * ph2;
+
+    let pl3 = pl[3]; let ph3 = ph[3];
+    let kn3 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl3 * x_lo), ph3 * x_hi));
+    let xs3 = f64x4::splat(x_arr[3]);
+    xtp_lo = xtp_lo + xs3 * pl3; xtp_hi = xtp_hi + xs3 * ph3;
+
+    let pl4 = pl[4]; let ph4 = ph[4];
+    let kn4 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl4 * x_lo), ph4 * x_hi));
+    let xs4 = f64x4::splat(x_arr[4]);
+    xtp_lo = xtp_lo + xs4 * pl4; xtp_hi = xtp_hi + xs4 * ph4;
+
+    let pl5 = pl[5]; let ph5 = ph[5];
+    let kn5 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl5 * x_lo), ph5 * x_hi));
+    let xs5 = f64x4::splat(x_arr[5]);
+    xtp_lo = xtp_lo + xs5 * pl5; xtp_hi = xtp_hi + xs5 * ph5;
+
+    let pl6 = pl[6]; let ph6 = ph[6];
+    let kn6 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl6 * x_lo), ph6 * x_hi));
+    let xs6 = f64x4::splat(x_arr[6]);
+    xtp_lo = xtp_lo + xs6 * pl6; xtp_hi = xtp_hi + xs6 * ph6;
+
+    let pl7 = pl[7]; let ph7 = ph[7];
+    let kn7 = to_f64(sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), pl7 * x_lo), ph7 * x_hi));
+    let xs7 = f64x4::splat(x_arr[7]);
+    xtp_lo = xtp_lo + xs7 * pl7; xtp_hi = xtp_hi + xs7 * ph7;
+
+    let kn_lo = f64x4::from_array([kn0, kn1, kn2, kn3]);
+    let kn_hi = f64x4::from_array([kn4, kn5, kn6, kn7]);
+
+    let xpx = sum4_fwd_f64(sum4_fwd_f64(mn64(0.0_f64), x_lo * kn_lo), x_hi * kn_hi);
+    let denom = lam + xpx;
+    let denom_s = to_f64(denom);
+    *denom_last = denom_s;
+    let denom_v = f64x4::splat(denom_s);
+
+    let k_lo = kn_lo / denom_v;
+    let k_hi = kn_hi / denom_v;
+    *k_lo_out = k_lo;
+    *k_hi_out = k_hi;
+
+    let err_s = to_f64(err);
+    let err_v = f64x4::splat(err_s);
+    *w_lo = *w_lo + k_lo * err_v;
+    *w_hi = *w_hi + k_hi * err_v;
+
+    let kl = k_lo.to_array();
+    let kh = k_hi.to_array();
+
+    let k0 = f64x4::splat(kl[0]); pl[0] = (pl0 - k0 * xtp_lo) / lam_v; ph[0] = (ph0 - k0 * xtp_hi) / lam_v;
+    let k1 = f64x4::splat(kl[1]); pl[1] = (pl1 - k1 * xtp_lo) / lam_v; ph[1] = (ph1 - k1 * xtp_hi) / lam_v;
+    let k2 = f64x4::splat(kl[2]); pl[2] = (pl2 - k2 * xtp_lo) / lam_v; ph[2] = (ph2 - k2 * xtp_hi) / lam_v;
+    let k3 = f64x4::splat(kl[3]); pl[3] = (pl3 - k3 * xtp_lo) / lam_v; ph[3] = (ph3 - k3 * xtp_hi) / lam_v;
+    let k4 = f64x4::splat(kh[0]); pl[4] = (pl4 - k4 * xtp_lo) / lam_v; ph[4] = (ph4 - k4 * xtp_hi) / lam_v;
+    let k5 = f64x4::splat(kh[1]); pl[5] = (pl5 - k5 * xtp_lo) / lam_v; ph[5] = (ph5 - k5 * xtp_hi) / lam_v;
+    let k6 = f64x4::splat(kh[2]); pl[6] = (pl6 - k6 * xtp_lo) / lam_v; ph[6] = (ph6 - k6 * xtp_hi) / lam_v;
+    let k7 = f64x4::splat(kh[3]); pl[7] = (pl7 - k7 * xtp_lo) / lam_v; ph[7] = (ph7 - k7 * xtp_hi) / lam_v;
+
+    err_s
+}
+
+#[inline(never)]
+pub fn opt_rls_adapt_f64(
+    forgetting_factor: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    p_mat: &mut [f64],
+    kalman_gain: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+)
+    requires block_pos { 0 < block_size }
+    requires p_len_ok { length p_mat.old ≡ length weights.old * length weights.old }
+    requires k_len_ok { length kalman_gain.old ≡ length weights.old }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures p_len { length p_mat.new ≡ length p_mat.old }
+    ensures k_len { length kalman_gain.new ≡ length kalman_gain.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 8 || block_size != 1 {
+        rls_adapt_f64(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let lam = mn64(forgetting_factor);
+    let lam_v = f64x4::splat(forgetting_factor);
+    let mut denom_last = *last_denom;
+
+    let mut w_lo = f64x4::from_array([weights[0], weights[1], weights[2], weights[3]]);
+    let mut w_hi = f64x4::from_array([weights[4], weights[5], weights[6], weights[7]]);
+    let mut k_lo = f64x4::from_array([kalman_gain[0], kalman_gain[1], kalman_gain[2], kalman_gain[3]]);
+    let mut k_hi = f64x4::from_array([kalman_gain[4], kalman_gain[5], kalman_gain[6], kalman_gain[7]]);
+
+    let mut pl: [f64x4; 8] = [f64x4::splat(0.0_f64); 8];
+    let mut ph: [f64x4; 8] = [f64x4::splat(0.0_f64); 8];
+    let mut r_init: usize = 0;
+    'load_p: while r_init < 8 {
+        let base = r_init * 8;
+        pl[r_init] = f64x4::from_array([p_mat[base], p_mat[base + 1], p_mat[base + 2], p_mat[base + 3]]);
+        ph[r_init] = f64x4::from_array([p_mat[base + 4], p_mat[base + 5], p_mat[base + 6], p_mat[base + 7]]);
+        r_init += 1;
+    }
+
+    let prefix_end = if n_samples < 7 { n_samples } else { 7 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let x_arr = [
+            tap_f64(noise_ref, n, 0), tap_f64(noise_ref, n, 1),
+            tap_f64(noise_ref, n, 2), tap_f64(noise_ref, n, 3),
+            tap_f64(noise_ref, n, 4), tap_f64(noise_ref, n, 5),
+            tap_f64(noise_ref, n, 6), tap_f64(noise_ref, n, 7),
+        ];
+        out[n] = rls8_step_f64(
+            lam, lam_v, x_arr, input_signal[n],
+            &mut w_lo, &mut w_hi, &mut pl, &mut ph,
+            &mut k_lo, &mut k_hi, &mut denom_last,
+        );
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let x_arr = [
+                noise_ref[n], noise_ref[n - 1], noise_ref[n - 2], noise_ref[n - 3],
+                noise_ref[n - 4], noise_ref[n - 5], noise_ref[n - 6], noise_ref[n - 7],
+            ];
+            out[n] = rls8_step_f64(
+                lam, lam_v, x_arr, input_signal[n],
+                &mut w_lo, &mut w_hi, &mut pl, &mut ph,
+                &mut k_lo, &mut k_hi, &mut denom_last,
+            );
+            n += 1;
+        }
+    }
+
+    *last_denom = denom_last;
+    let wl = w_lo.to_array();
+    let wh = w_hi.to_array();
+    weights[0] = wl[0]; weights[1] = wl[1]; weights[2] = wl[2]; weights[3] = wl[3];
+    weights[4] = wh[0]; weights[5] = wh[1]; weights[6] = wh[2]; weights[7] = wh[3];
+
+    let kl = k_lo.to_array();
+    let kh = k_hi.to_array();
+    kalman_gain[0] = kl[0]; kalman_gain[1] = kl[1]; kalman_gain[2] = kl[2]; kalman_gain[3] = kl[3];
+    kalman_gain[4] = kh[0]; kalman_gain[5] = kh[1]; kalman_gain[6] = kh[2]; kalman_gain[7] = kh[3];
+
+    let mut r_st: usize = 0;
+    'store_p: while r_st < 8 {
+        let base = r_st * 8;
+        let al = pl[r_st].to_array();
+        let ah = ph[r_st].to_array();
+        p_mat[base] = al[0]; p_mat[base + 1] = al[1]; p_mat[base + 2] = al[2]; p_mat[base + 3] = al[3];
+        p_mat[base + 4] = ah[0]; p_mat[base + 5] = ah[1]; p_mat[base + 6] = ah[2]; p_mat[base + 7] = ah[3];
+        r_st += 1;
+    }
+}
+
+#[inline(always)]
+fn rls8_step_f32(
+    lam: MaybeNan<f32>,
+    lam_v: f32x8,
+    x_arr: [f32; 8],
+    d_n: f32,
+    w_v: &mut f32x8,
+    p0: &mut f32x8,
+    p1: &mut f32x8,
+    p2: &mut f32x8,
+    p3: &mut f32x8,
+    p4: &mut f32x8,
+    p5: &mut f32x8,
+    p6: &mut f32x8,
+    p7: &mut f32x8,
+    k_v_out: &mut f32x8,
+    denom_last: &mut f32,
+) -> f32 {
+    let x_v = f32x8::from_array(x_arr);
+    let y = sum8_fwd_f32(mn32(0.0_f32), *w_v * x_v);
+    let err = mn32(d_n) - y;
+
+    let mut xtp = f32x8::splat(0.0_f32);
+    let kn0 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p0 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[0]) * *p0;
+    let kn1 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p1 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[1]) * *p1;
+    let kn2 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p2 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[2]) * *p2;
+    let kn3 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p3 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[3]) * *p3;
+    let kn4 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p4 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[4]) * *p4;
+    let kn5 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p5 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[5]) * *p5;
+    let kn6 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p6 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[6]) * *p6;
+    let kn7 = to_f32(sum8_fwd_f32(mn32(0.0_f32), *p7 * x_v));
+    xtp = xtp + f32x8::splat(x_arr[7]) * *p7;
+
+    let kn_v = f32x8::from_array([kn0, kn1, kn2, kn3, kn4, kn5, kn6, kn7]);
+    let xpx = sum8_fwd_f32(mn32(0.0_f32), x_v * kn_v);
+    let denom = lam + xpx;
+    let denom_s = to_f32(denom);
+    *denom_last = denom_s;
+
+    let k_v = kn_v / f32x8::splat(denom_s);
+    *k_v_out = k_v;
+
+    let err_s = to_f32(err);
+    *w_v = *w_v + k_v * f32x8::splat(err_s);
+
+    let ka = k_v.to_array();
+    *p0 = (*p0 - f32x8::splat(ka[0]) * xtp) / lam_v;
+    *p1 = (*p1 - f32x8::splat(ka[1]) * xtp) / lam_v;
+    *p2 = (*p2 - f32x8::splat(ka[2]) * xtp) / lam_v;
+    *p3 = (*p3 - f32x8::splat(ka[3]) * xtp) / lam_v;
+    *p4 = (*p4 - f32x8::splat(ka[4]) * xtp) / lam_v;
+    *p5 = (*p5 - f32x8::splat(ka[5]) * xtp) / lam_v;
+    *p6 = (*p6 - f32x8::splat(ka[6]) * xtp) / lam_v;
+    *p7 = (*p7 - f32x8::splat(ka[7]) * xtp) / lam_v;
+
+    err_s
+}
+
+#[inline(never)]
+pub fn opt_rls_adapt_f32(
+    forgetting_factor: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    p_mat: &mut [f32],
+    kalman_gain: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+)
+    requires block_pos { 0 < block_size }
+    requires p_len_ok { length p_mat.old ≡ length weights.old * length weights.old }
+    requires k_len_ok { length kalman_gain.old ≡ length weights.old }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures p_len { length p_mat.new ≡ length p_mat.old }
+    ensures k_len { length kalman_gain.new ≡ length kalman_gain.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    if weights.len() != 8 || block_size != 1 {
+        rls_adapt_f32(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+        return;
+    }
+
+    let n_samples = input_signal.len();
+    let lam = mn32(forgetting_factor);
+    let lam_v = f32x8::splat(forgetting_factor);
+    let mut denom_last = *last_denom;
+
+    let mut w_v = f32x8::from_array([
+        weights[0], weights[1], weights[2], weights[3],
+        weights[4], weights[5], weights[6], weights[7],
+    ]);
+    let mut k_v = f32x8::from_array([
+        kalman_gain[0], kalman_gain[1], kalman_gain[2], kalman_gain[3],
+        kalman_gain[4], kalman_gain[5], kalman_gain[6], kalman_gain[7],
+    ]);
+    let mut p0 = f32x8::from_array([p_mat[0], p_mat[1], p_mat[2], p_mat[3], p_mat[4], p_mat[5], p_mat[6], p_mat[7]]);
+    let mut p1 = f32x8::from_array([p_mat[8], p_mat[9], p_mat[10], p_mat[11], p_mat[12], p_mat[13], p_mat[14], p_mat[15]]);
+    let mut p2 = f32x8::from_array([p_mat[16], p_mat[17], p_mat[18], p_mat[19], p_mat[20], p_mat[21], p_mat[22], p_mat[23]]);
+    let mut p3 = f32x8::from_array([p_mat[24], p_mat[25], p_mat[26], p_mat[27], p_mat[28], p_mat[29], p_mat[30], p_mat[31]]);
+    let mut p4 = f32x8::from_array([p_mat[32], p_mat[33], p_mat[34], p_mat[35], p_mat[36], p_mat[37], p_mat[38], p_mat[39]]);
+    let mut p5 = f32x8::from_array([p_mat[40], p_mat[41], p_mat[42], p_mat[43], p_mat[44], p_mat[45], p_mat[46], p_mat[47]]);
+    let mut p6 = f32x8::from_array([p_mat[48], p_mat[49], p_mat[50], p_mat[51], p_mat[52], p_mat[53], p_mat[54], p_mat[55]]);
+    let mut p7 = f32x8::from_array([p_mat[56], p_mat[57], p_mat[58], p_mat[59], p_mat[60], p_mat[61], p_mat[62], p_mat[63]]);
+
+    let prefix_end = if n_samples < 7 { n_samples } else { 7 };
+    let mut n: usize = 0;
+    'pre: while n < prefix_end {
+        let x_arr = [
+            tap_f32(noise_ref, n, 0), tap_f32(noise_ref, n, 1),
+            tap_f32(noise_ref, n, 2), tap_f32(noise_ref, n, 3),
+            tap_f32(noise_ref, n, 4), tap_f32(noise_ref, n, 5),
+            tap_f32(noise_ref, n, 6), tap_f32(noise_ref, n, 7),
+        ];
+        out[n] = rls8_step_f32(
+            lam, lam_v, x_arr, input_signal[n],
+            &mut w_v, &mut p0, &mut p1, &mut p2, &mut p3,
+            &mut p4, &mut p5, &mut p6, &mut p7,
+            &mut k_v, &mut denom_last,
+        );
+        n += 1;
+    }
+
+    if n < n_samples {
+        'hot: while n < n_samples {
+            let x_arr = [
+                noise_ref[n], noise_ref[n - 1], noise_ref[n - 2], noise_ref[n - 3],
+                noise_ref[n - 4], noise_ref[n - 5], noise_ref[n - 6], noise_ref[n - 7],
+            ];
+            out[n] = rls8_step_f32(
+                lam, lam_v, x_arr, input_signal[n],
+                &mut w_v, &mut p0, &mut p1, &mut p2, &mut p3,
+                &mut p4, &mut p5, &mut p6, &mut p7,
+                &mut k_v, &mut denom_last,
+            );
+            n += 1;
+        }
+    }
+
+    *last_denom = denom_last;
+    store_row8_f32(weights, 0, w_v);
+    store_row8_f32(kalman_gain, 0, k_v);
+    store_row8_f32(p_mat, 0, p0);
+    store_row8_f32(p_mat, 8, p1);
+    store_row8_f32(p_mat, 16, p2);
+    store_row8_f32(p_mat, 24, p3);
+    store_row8_f32(p_mat, 32, p4);
+    store_row8_f32(p_mat, 40, p5);
+    store_row8_f32(p_mat, 48, p6);
+    store_row8_f32(p_mat, 56, p7);
+}
+
+#[test]
+fn test_opt_adaptif_exact_match()
+    panics_only_if { ⊤ }
+{
+    let d64 = [
+        1.0_f64, 0.5, -0.25, 0.75, -0.5, 0.25, 0.125, -0.125,
+        0.9, -0.3, 0.4, -0.6, 0.2, 0.8, -0.7, 0.1,
+        0.33, -0.44, 0.55, -0.66,
+    ];
+    let x64 = [
+        0.5_f64, -0.5, 0.25, 1.0, -0.25, 0.75, -0.5, 0.125,
+        -0.8, 0.4, -0.2, 0.6, -0.1, -0.3, 0.9, -0.7,
+        0.22, 0.11, -0.33, 0.44,
+    ];
+
+    let mut w_ref = [0.0_f64; 16];
+    let mut o_ref = [0.0_f64; 20];
+    lms_adapt_f64(0.02_f64, 1, &mut w_ref, &d64, &x64, &mut o_ref);
+    let mut w_opt = [0.0_f64; 16];
+    let mut o_opt = [0.0_f64; 20];
+    opt_lms_adapt_f64(0.02_f64, 1, &mut w_opt, &d64, &x64, &mut o_opt);
+    assert!(o_ref[19] == o_opt[19]);
+    assert!(w_ref[0] == w_opt[0]);
+    assert!(w_ref[15] == w_opt[15]);
+
+    let mut wn_ref = [0.0_f64; 16];
+    let mut dn_ref = 1e-8_f64;
+    let mut on_ref = [0.0_f64; 20];
+    nlms_adapt_f64(0.5_f64, 1e-8_f64, 1, &mut wn_ref, &mut dn_ref, &d64, &x64, &mut on_ref);
+    let mut wn_opt = [0.0_f64; 16];
+    let mut dn_opt = 1e-8_f64;
+    let mut on_opt = [0.0_f64; 20];
+    opt_nlms_adapt_f64(0.5_f64, 1e-8_f64, 1, &mut wn_opt, &mut dn_opt, &d64, &x64, &mut on_opt);
+    assert!(on_ref[19] == on_opt[19]);
+    assert!(dn_ref == dn_opt);
+
+    let mut wr_ref = [0.0_f64; 8];
+    let mut pr_ref = [0.0_f64; 64];
+    let mut kr_ref = [0.0_f64; 8];
+    let mut dr_ref = 0.999_f64;
+    let mut or_ref = [0.0_f64; 20];
+    let mut wr_opt = [0.0_f64; 8];
+    let mut pr_opt = [0.0_f64; 64];
+    let mut kr_opt = [0.0_f64; 8];
+    let mut dr_opt = 0.999_f64;
+    let mut or_opt = [0.0_f64; 20];
+    pr_ref[0] = 1.0_f64; pr_ref[9] = 1.0_f64; pr_ref[18] = 1.0_f64; pr_ref[27] = 1.0_f64;
+    pr_ref[36] = 1.0_f64; pr_ref[45] = 1.0_f64; pr_ref[54] = 1.0_f64; pr_ref[63] = 1.0_f64;
+    pr_opt[0] = 1.0_f64; pr_opt[9] = 1.0_f64; pr_opt[18] = 1.0_f64; pr_opt[27] = 1.0_f64;
+    pr_opt[36] = 1.0_f64; pr_opt[45] = 1.0_f64; pr_opt[54] = 1.0_f64; pr_opt[63] = 1.0_f64;
+    rls_adapt_f64(0.999_f64, 1, &mut wr_ref, &mut pr_ref, &mut kr_ref, &mut dr_ref, &d64, &x64, &mut or_ref);
+    opt_rls_adapt_f64(0.999_f64, 1, &mut wr_opt, &mut pr_opt, &mut kr_opt, &mut dr_opt, &d64, &x64, &mut or_opt);
+    assert!(or_ref[19] == or_opt[19]);
+    assert!(dr_ref == dr_opt);
+    assert!(pr_ref[0] == pr_opt[0]);
+    assert!(pr_ref[63] == pr_opt[63]);
+}

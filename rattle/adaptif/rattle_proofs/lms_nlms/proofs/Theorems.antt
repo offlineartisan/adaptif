@@ -1,0 +1,136 @@
+-- Zero-axiom Formal Algebraic Theorems over ℚ for LMS and NLMS:
+--   1. Euclidean squared norm non-negativity (`norm_sq_nonneg`) for arbitrary dimension n : ℕ
+--   2. NLMS denominator strict positivity (`nlms_denom_pos`): eps > 0 → eps + ||x||^2 > 0
+--   3. Exact LMS / NLMS a-posteriori error contraction identity (`lms_aposteriori_identity`,
+--      `nlms_aposteriori_identity`): e_post ≡ (1 - alpha * ||x||^2) * e
+--   4. Unconditional NLMS a-posteriori error contraction (`nlms_error_contraction`):
+--      eps > 0, 0 ≤ mu ≤ 2 → e_post^2 ≤ e^2
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.lms_nlms.specs use
+    VecQ, aposteriori_err_q, apriori_err_q, dot_q, lms_weights_next_q, nlms_denom_q, nlms_step_q,
+    norm_sq_q, sum_q
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, square, ◌&◌, ◌✕◌
+from native.Rat use
+    <_of_<_of_≤, inv, inv-pos, mul-inv_of_pos, mul_nonneg, total, ℚ, 𝟘, 𝟙, ◌*◌ as ◌*ℚ◌,
+    ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌/◌ as ◌/ℚ◌, ◌<◌ as ◌<ℚ◌, ◌≤◌ as ◌≤ℚ◌, ≤_refl, ≤_trans
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub sum_q_add : (n : ℕ) (f g : ℕ → ℚ)
+    → sum_q n (λ i. f i +ℚ g i) ≡ sum_q n f +ℚ sum_q n g
+sum_q_add zero _ _ = ring (reify atom) unfold alike in tt
+sum_q_add (suc n) f g =
+    let ih = sum_q_add n f g in
+    ap (λ s. s +ℚ (f n +ℚ g n)) ih ∙ ring (reify atom) unfold alike in tt
+
+pub sum_q_mul_l : (n : ℕ) (c : ℚ) (f : ℕ → ℚ)
+    → c *ℚ sum_q n f ≡ sum_q n (λ i. c *ℚ f i)
+sum_q_mul_l zero _ _ = ring (reify atom) unfold alike in tt
+sum_q_mul_l (suc n) c f =
+    let ih = sum_q_mul_l n c f in
+    (ring (reify atom) unfold alike in tt) ∙ ap (λ s. s +ℚ c *ℚ f n) ih
+
+pub sum_q_ext : (n : ℕ) (f g : ℕ → ℚ)
+    → ((i : ℕ) → f i ≡ g i)
+    → sum_q n f ≡ sum_q n g
+sum_q_ext zero _ _ _ = refl
+sum_q_ext (suc n) f g eq =
+    let ih = sum_q_ext n f g eq in
+    let last = eq n in
+    λ t. ih t +ℚ last t
+
+-- Theorem 1: ||x||^2 ≥ 0 for any dimension n : ℕ
+pub norm_sq_nonneg : (n : ℕ) (x : VecQ) → 𝟘 ≤ℚ norm_sq_q n x
+norm_sq_nonneg zero _ = ≤_refl 𝟘
+norm_sq_nonneg (suc n) x =
+    let ih = norm_sq_nonneg n x in
+    let sq = square (x n) in
+    lin (ih & sq) (reify atom) unfold follows in tt
+
+-- Theorem 2: NLMS denominator strict positivity: eps > 0 → eps + ||x||^2 > 0
+pub nlms_denom_pos : (n : ℕ) (eps : ℚ) (x : VecQ)
+    → 𝟘 <ℚ eps
+    → 𝟘 <ℚ nlms_denom_q n eps x
+nlms_denom_pos n eps x h_eps =
+    let h_sq = norm_sq_nonneg n x in
+    let h_le : eps ≤ℚ eps +ℚ norm_sq_q n x =
+        lin h_sq (reify atom) unfold follows in tt in
+    <_of_<_of_≤ 𝟘 eps (eps +ℚ norm_sq_q n x) h_eps h_le
+
+-- Inner-product update expansion: <w + (alpha*e)*x, x> ≡ <w, x> + (alpha*e)*||x||^2
+pub dot_update_identity : (n : ℕ) (alpha err : ℚ) (w x : VecQ)
+    → dot_q n (lms_weights_next_q alpha err w x) x
+      ≡ dot_q n w x +ℚ (alpha *ℚ err) *ℚ norm_sq_q n x
+dot_update_identity n alpha err w x =
+    let step1 : dot_q n (lms_weights_next_q alpha err w x) x
+                ≡ sum_q n (λ i. w i *ℚ x i +ℚ (alpha *ℚ err) *ℚ (x i *ℚ x i)) =
+        sum_q_ext n _ _ (λ i. ring (reify atom) unfold alike in tt) in
+    let step2 : sum_q n (λ i. w i *ℚ x i +ℚ (alpha *ℚ err) *ℚ (x i *ℚ x i))
+                ≡ dot_q n w x +ℚ sum_q n (λ i. (alpha *ℚ err) *ℚ (x i *ℚ x i)) =
+        sum_q_add n (λ i. w i *ℚ x i) (λ i. (alpha *ℚ err) *ℚ (x i *ℚ x i)) in
+    let step3 : dot_q n w x +ℚ sum_q n (λ i. (alpha *ℚ err) *ℚ (x i *ℚ x i))
+                ≡ dot_q n w x +ℚ (alpha *ℚ err) *ℚ norm_sq_q n x =
+        ap (λ s. dot_q n w x +ℚ s) (sym (sum_q_mul_l n (alpha *ℚ err) (λ i. x i *ℚ x i))) in
+    step1 ∙ step2 ∙ step3
+
+-- Theorem 3: Exact LMS / NLMS a-posteriori error contraction identity:
+--   e_post ≡ (1 - alpha * ||x||^2) * e
+pub lms_aposteriori_identity : (n : ℕ) (d alpha : ℚ) (w x : VecQ)
+    → aposteriori_err_q n d w x alpha
+      ≡ (𝟙 -ℚ alpha *ℚ norm_sq_q n x) *ℚ apriori_err_q n d w x
+lms_aposteriori_identity n d alpha w x =
+    let e = apriori_err_q n d w x in
+    let du = dot_update_identity n alpha e w x in
+    ap (λ v. d -ℚ v) du ∙ ring (reify atom) unfold alike in tt
+
+-- Corollary 3b: NLMS specialization of the exact a-posteriori error identity
+pub nlms_aposteriori_identity : (n : ℕ) (d mu eps : ℚ) (w x : VecQ)
+    → aposteriori_err_q n d w x (nlms_step_q n mu eps x)
+      ≡ (𝟙 -ℚ nlms_step_q n mu eps x *ℚ norm_sq_q n x) *ℚ apriori_err_q n d w x
+nlms_aposteriori_identity n d mu eps w x =
+    lms_aposteriori_identity n d (nlms_step_q n mu eps x) w x
+
+-- Theorem 4: Unconditional NLMS a-posteriori error contraction:
+--   For eps > 0 and 0 ≤ mu ≤ 2, e_post^2 ≤ e^2 for ALL inputs x of ANY dimension n : ℕ!
+pub nlms_error_contraction : (n : ℕ) (d mu eps : ℚ) (w x : VecQ)
+    → 𝟘 <ℚ eps
+    → 𝟘 ≤ℚ mu
+    → mu ≤ℚ (𝟙 +ℚ 𝟙)
+    → aposteriori_err_q n d w x (nlms_step_q n mu eps x)
+        *ℚ aposteriori_err_q n d w x (nlms_step_q n mu eps x)
+      ≤ℚ apriori_err_q n d w x *ℚ apriori_err_q n d w x
+nlms_error_contraction n d mu eps w x h_eps h_mu0 h_mu2 =
+    let s = norm_sq_q n x in
+    let denom = nlms_denom_q n eps x in
+    let inv_d = inv denom in
+    let h_s : 𝟘 ≤ℚ s = norm_sq_nonneg n x in
+    let h_dpos : 𝟘 <ℚ denom = nlms_denom_pos n eps x h_eps in
+    let h_inv_pos : 𝟘 <ℚ inv_d = inv-pos denom h_dpos in
+    let h_inv_nn : 𝟘 ≤ℚ inv_d = total inv_d 𝟘 h_inv_pos in
+    let h_d_inv : denom *ℚ inv_d ≡ 𝟙 = mul-inv_of_pos denom h_dpos in
+    let c = 𝟙 -ℚ (mu *ℚ inv_d) *ℚ s in
+    -- 1 - c = (mu * inv_d) * s ≥ 0
+    let h_mu_inv : 𝟘 ≤ℚ mu *ℚ inv_d = mul_nonneg mu inv_d h_mu0 h_inv_nn in
+    let h_1mc_raw : 𝟘 ≤ℚ (mu *ℚ inv_d) *ℚ s = mul_nonneg (mu *ℚ inv_d) s h_mu_inv h_s in
+    let h_1mc : 𝟘 ≤ℚ (𝟙 -ℚ c) = lin h_1mc_raw (reify atom) unfold follows in tt in
+    -- 1 + c = (2 * eps + (2 - mu) * s) * inv_d ≥ 0
+    let h_eps_nn : 𝟘 ≤ℚ eps = total eps 𝟘 h_eps in
+    let h_2mmu : 𝟘 ≤ℚ ((𝟙 +ℚ 𝟙) -ℚ mu) = lin h_mu2 (reify atom) unfold follows in tt in
+    let h_prod : 𝟘 ≤ℚ ((𝟙 +ℚ 𝟙) -ℚ mu) *ℚ s = mul_nonneg ((𝟙 +ℚ 𝟙) -ℚ mu) s h_2mmu h_s in
+    let h_num : 𝟘 ≤ℚ ((𝟙 +ℚ 𝟙) *ℚ eps +ℚ ((𝟙 +ℚ 𝟙) -ℚ mu) *ℚ s) =
+        lin (h_eps_nn & h_prod) (reify atom) unfold follows in tt in
+    let h_1pc_raw : 𝟘 ≤ℚ ((𝟙 +ℚ 𝟙) *ℚ eps +ℚ ((𝟙 +ℚ 𝟙) -ℚ mu) *ℚ s) *ℚ inv_d =
+        mul_nonneg _ inv_d h_num h_inv_nn in
+    let h_1pc : 𝟘 ≤ℚ (𝟙 +ℚ c) =
+        lin (h_1pc_raw & h_d_inv) (reify atom) unfold follows in tt in
+    -- 1 - c^2 = (1 - c) * (1 + c) ≥ 0
+    let h_1mc2_raw : 𝟘 ≤ℚ (𝟙 -ℚ c) *ℚ (𝟙 +ℚ c) = mul_nonneg (𝟙 -ℚ c) (𝟙 +ℚ c) h_1mc h_1pc in
+    let h_1mc2 : 𝟘 ≤ℚ (𝟙 -ℚ c *ℚ c) = lin h_1mc2_raw (reify atom) unfold follows in tt in
+    -- (1 - c^2) * e^2 ≥ 0 → (c * e)^2 ≤ e^2
+    let e = apriori_err_q n d w x in
+    let h_e2 : 𝟘 ≤ℚ e *ℚ e = square e in
+    let h_diff : 𝟘 ≤ℚ (𝟙 -ℚ c *ℚ c) *ℚ (e *ℚ e) = mul_nonneg _ _ h_1mc2 h_e2 in
+    let h_ce2 : (c *ℚ e) *ℚ (c *ℚ e) ≤ℚ e *ℚ e =
+        lin h_diff (reify atom) unfold follows in tt in
+    let id_eq = nlms_aposteriori_identity n d mu eps w x in
+    subst (λ v. v *ℚ v ≤ℚ e *ℚ e) (sym id_eq) h_ce2

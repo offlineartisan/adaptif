@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "opt_adaptif",
+    visibility = ["//adaptif:__subpackages__"],
+    deps = [
+        "//adaptif/lms_nlms",
+        "//adaptif/rls_core",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "opt_adaptif_test",
+    crate = ":opt_adaptif",
+)

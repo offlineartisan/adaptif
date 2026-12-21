@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Theorems
+
+pub from Rattle.lms_nlms.crate.proofs.Theorems use
+    dot_update_identity, lms_aposteriori_identity, nlms_aposteriori_identity, nlms_denom_pos,
+    nlms_error_contraction, norm_sq_nonneg
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use elements, lengths
+
+pub ruleset default_tactic = (with_elements, elements, lengths)

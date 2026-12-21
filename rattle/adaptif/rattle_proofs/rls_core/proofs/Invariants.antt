@@ -1,0 +1,167 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rls_core.crate.given use rls_adapt_f32-given, rls_adapt_f64-given
+from RattleGenerated.Prelude use length, ◌*◌, ◌-◌, ◌≤◌, ◌≡◌
+
+abbrev pub rls_adapt_f64 {𝓁} : rls_adapt_f64-given {𝓁, _}
+rls_adapt_f64 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  px_r = λ now.
+      (now.row ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  px_r-measure = λ now. now.m - now.row;
+  px_c = λ now.
+      (now.col ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  px_c-measure = λ now. now.m - now.col;
+  den = λ now.
+      (now.i ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  den-measure = λ now. now.m - now.i;
+  kw = λ now.
+      (now.j ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  kw-measure = λ now. now.m - now.j;
+  p_c = λ now.
+      (now.col ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  p_c-measure = λ now. now.m - now.col;
+  xtp = λ now.
+      (now.r1 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  xtp-measure = λ now. now.m - now.r1;
+  p_r = λ now.
+      (now.r2 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  p_r-measure = λ now. now.m - now.r2;
+}
+
+abbrev pub rls_adapt_f32 {𝓁} : rls_adapt_f32-given {𝓁, _}
+rls_adapt_f32 = record {
+  blk = λ now.
+      (now.block_start ≤ now.n_samples)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  blk-measure = λ now. now.n_samples - now.block_start;
+  proc = λ now.
+      (now.n ≤ now.block_end)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  proc-measure = λ now. now.block_end - now.n;
+  dot = λ now.
+      (now.k ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  dot-measure = λ now. now.m - now.k;
+  upd = λ now.
+      (now.ws ≤ now.blen)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  upd-measure = λ now. now.blen - now.ws;
+  px_r = λ now.
+      (now.row ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  px_r-measure = λ now. now.m - now.row;
+  px_c = λ now.
+      (now.col ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  px_c-measure = λ now. now.m - now.col;
+  den = λ now.
+      (now.i ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  den-measure = λ now. now.m - now.i;
+  kw = λ now.
+      (now.j ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  kw-measure = λ now. now.m - now.j;
+  p_c = λ now.
+      (now.col ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  p_c-measure = λ now. now.m - now.col;
+  xtp = λ now.
+      (now.r1 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  xtp-measure = λ now. now.m - now.r1;
+  p_r = λ now.
+      (now.r2 ≤ now.m)
+      × (length now.weights.old ≡ now.m)
+      × (length now.p_mat.old ≡ now.m * now.m)
+      × (length now.kalman_gain.old ≡ now.m)
+      × (length now.out.old ≡ now.n_samples);
+  p_r-measure = λ now. now.m - now.r2;
+}

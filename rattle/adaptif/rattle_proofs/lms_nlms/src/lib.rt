@@ -1,0 +1,313 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Baseline proved total LMS and NLMS adaptive filters (`f64` and `f32`)
+//! matching `bglid/adaptif` at exact `0 ULP` across Sample (`block_size = 1`)
+//! and Block (`block_size >= 1`) modes.
+
+use core::num::MaybeNan;
+
+#[inline(always)]
+pub fn mn64(x: f64) -> MaybeNan<f64> {
+    MaybeNan::<f64>::new(x)
+}
+
+#[inline(always)]
+pub fn to_f64(x: MaybeNan<f64>) -> f64 {
+    f64::from_bits(x.to_bits())
+}
+
+#[inline(always)]
+pub fn mn32(x: f32) -> MaybeNan<f32> {
+    MaybeNan::<f32>::new(x)
+}
+
+#[inline(always)]
+pub fn to_f32(x: MaybeNan<f32>) -> f32 {
+    f32::from_bits(x.to_bits())
+}
+
+pub fn lms_adapt_f64(
+    step_size: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    let m = weights.len();
+    let n_samples = input_signal.len();
+    let mu = mn64(step_size);
+    let mut block_start: usize = 0;
+
+    'blk: while block_start < n_samples {
+        let rem = n_samples - block_start;
+        let blen = if rem < block_size { rem } else { block_size };
+        let block_end = block_start + blen;
+
+        let mut n = block_start;
+        'proc: while n < block_end {
+            let mut y = mn64(0.0_f64);
+            let mut k: usize = 0;
+            'dot: while k < m {
+                let xk = if k <= n { noise_ref[n - k] } else { 0.0_f64 };
+                y = y + mn64(weights[k]) * mn64(xk);
+                k += 1;
+            }
+            out[n] = to_f64(mn64(input_signal[n]) - y);
+            n += 1;
+        }
+
+        let mut ws: usize = 0;
+        'upd: while ws < blen {
+            let pos = (block_end - 1) - ws;
+            let err = mn64(out[pos]);
+            let mu_e = mu * err;
+            let mut k: usize = 0;
+            'wupd: while k < m {
+                let xk = if k <= pos { noise_ref[pos - k] } else { 0.0_f64 };
+                weights[k] = to_f64(mn64(weights[k]) + mu_e * mn64(xk));
+                k += 1;
+            }
+            ws += 1;
+        }
+
+        block_start = block_end;
+    }
+}
+
+pub fn lms_adapt_f32(
+    step_size: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    let m = weights.len();
+    let n_samples = input_signal.len();
+    let mu = mn32(step_size);
+    let mut block_start: usize = 0;
+
+    'blk: while block_start < n_samples {
+        let rem = n_samples - block_start;
+        let blen = if rem < block_size { rem } else { block_size };
+        let block_end = block_start + blen;
+
+        let mut n = block_start;
+        'proc: while n < block_end {
+            let mut y = mn32(0.0_f32);
+            let mut k: usize = 0;
+            'dot: while k < m {
+                let xk = if k <= n { noise_ref[n - k] } else { 0.0_f32 };
+                y = y + mn32(weights[k]) * mn32(xk);
+                k += 1;
+            }
+            out[n] = to_f32(mn32(input_signal[n]) - y);
+            n += 1;
+        }
+
+        let mut ws: usize = 0;
+        'upd: while ws < blen {
+            let pos = (block_end - 1) - ws;
+            let err = mn32(out[pos]);
+            let mu_e = mu * err;
+            let mut k: usize = 0;
+            'wupd: while k < m {
+                let xk = if k <= pos { noise_ref[pos - k] } else { 0.0_f32 };
+                weights[k] = to_f32(mn32(weights[k]) + mu_e * mn32(xk));
+                k += 1;
+            }
+            ws += 1;
+        }
+
+        block_start = block_end;
+    }
+}
+
+pub fn nlms_adapt_f64(
+    step_size: f64,
+    eps: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    let m = weights.len();
+    let n_samples = input_signal.len();
+    let mu = mn64(step_size);
+    let meps = mn64(eps);
+    let mut block_start: usize = 0;
+
+    'blk: while block_start < n_samples {
+        let rem = n_samples - block_start;
+        let blen = if rem < block_size { rem } else { block_size };
+        let block_end = block_start + blen;
+
+        let mut n = block_start;
+        'proc: while n < block_end {
+            let mut y = mn64(0.0_f64);
+            let mut k: usize = 0;
+            'dot: while k < m {
+                let xk = if k <= n { noise_ref[n - k] } else { 0.0_f64 };
+                y = y + mn64(weights[k]) * mn64(xk);
+                k += 1;
+            }
+            out[n] = to_f64(mn64(input_signal[n]) - y);
+            n += 1;
+        }
+
+        let mut ws: usize = 0;
+        'upd: while ws < blen {
+            let pos = (block_end - 1) - ws;
+            let err = mn64(out[pos]);
+
+            let mut norm_sq = mn64(0.0_f64);
+            let mut k: usize = 0;
+            'norm: while k < m {
+                let xk = if k <= pos { noise_ref[pos - k] } else { 0.0_f64 };
+                let mx = mn64(xk);
+                norm_sq = norm_sq + mx * mx;
+                k += 1;
+            }
+            let denom = meps + norm_sq;
+            *last_denom = to_f64(denom);
+            let step_norm = mu / denom;
+            let mu_e = step_norm * err;
+
+            let mut k2: usize = 0;
+            'wupd: while k2 < m {
+                let xk = if k2 <= pos { noise_ref[pos - k2] } else { 0.0_f64 };
+                weights[k2] = to_f64(mn64(weights[k2]) + mu_e * mn64(xk));
+                k2 += 1;
+            }
+            ws += 1;
+        }
+
+        block_start = block_end;
+    }
+}
+
+pub fn nlms_adapt_f32(
+    step_size: f32,
+    eps: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+)
+    requires block_pos { 0 < block_size }
+    requires noise_len { length input_signal.now ≤ length noise_ref.now }
+    requires out_match { length out.old ≡ length input_signal.now }
+    ensures weights_len { length weights.new ≡ length weights.old }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    let m = weights.len();
+    let n_samples = input_signal.len();
+    let mu = mn32(step_size);
+    let meps = mn32(eps);
+    let mut block_start: usize = 0;
+
+    'blk: while block_start < n_samples {
+        let rem = n_samples - block_start;
+        let blen = if rem < block_size { rem } else { block_size };
+        let block_end = block_start + blen;
+
+        let mut n = block_start;
+        'proc: while n < block_end {
+            let mut y = mn32(0.0_f32);
+            let mut k: usize = 0;
+            'dot: while k < m {
+                let xk = if k <= n { noise_ref[n - k] } else { 0.0_f32 };
+                y = y + mn32(weights[k]) * mn32(xk);
+                k += 1;
+            }
+            out[n] = to_f32(mn32(input_signal[n]) - y);
+            n += 1;
+        }
+
+        let mut ws: usize = 0;
+        'upd: while ws < blen {
+            let pos = (block_end - 1) - ws;
+            let err = mn32(out[pos]);
+
+            let mut norm_sq = mn32(0.0_f32);
+            let mut k: usize = 0;
+            'norm: while k < m {
+                let xk = if k <= pos { noise_ref[pos - k] } else { 0.0_f32 };
+                let mx = mn32(xk);
+                norm_sq = norm_sq + mx * mx;
+                k += 1;
+            }
+            let denom = meps + norm_sq;
+            *last_denom = to_f32(denom);
+            let step_norm = mu / denom;
+            let mu_e = step_norm * err;
+
+            let mut k2: usize = 0;
+            'wupd: while k2 < m {
+                let xk = if k2 <= pos { noise_ref[pos - k2] } else { 0.0_f32 };
+                weights[k2] = to_f32(mn32(weights[k2]) + mu_e * mn32(xk));
+                k2 += 1;
+            }
+            ws += 1;
+        }
+
+        block_start = block_end;
+    }
+}
+
+#[test]
+fn test_lms_nlms_basic()
+    panics_only_if { ⊤ }
+{
+    let d = [1.0_f64, 0.5, -0.25, 0.75];
+    let x = [1.0_f64, 0.5, -0.5, 0.25];
+    let mut w = [0.0_f64; 2];
+    let mut out = [0.0_f64; 4];
+    lms_adapt_f64(0.1_f64, 1, &mut w, &d, &x, &mut out);
+    assert!(out[0] == 1.0_f64);
+    assert!(w[0] != 0.0_f64);
+
+    let mut w_n = [0.0_f64; 2];
+    let mut denom = 1e-8_f64;
+    let mut out_n = [0.0_f64; 4];
+    nlms_adapt_f64(0.5_f64, 1e-8_f64, 2, &mut w_n, &mut denom, &d, &x, &mut out_n);
+    assert!(denom > 0.0_f64);
+    assert!(out_n[0] == 1.0_f64);
+
+    let d32 = [1.0_f32, 0.5];
+    let x32 = [1.0_f32, -0.5];
+    let mut w32 = [0.0_f32; 2];
+    let mut out32 = [0.0_f32; 2];
+    lms_adapt_f32(0.1_f32, 1, &mut w32, &d32, &x32, &mut out32);
+    assert!(out32[0] == 1.0_f32);
+
+    let mut w32n = [0.0_f32; 2];
+    let mut denom32 = 1e-8_f32;
+    let mut out32n = [0.0_f32; 2];
+    nlms_adapt_f32(0.5_f32, 1e-8_f32, 1, &mut w32n, &mut denom32, &d32, &x32, &mut out32n);
+    assert!(denom32 > 0.0_f32);
+}

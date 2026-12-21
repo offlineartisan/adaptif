@@ -1,0 +1,236 @@
+#![targets("x86_64-linux")]
+
+use lms_nlms::{lms_adapt_f32, lms_adapt_f64, nlms_adapt_f32, nlms_adapt_f64};
+use opt_adaptif::{
+    opt_lms_adapt_f32, opt_lms_adapt_f64, opt_nlms_adapt_f32, opt_nlms_adapt_f64,
+    opt_rls_adapt_f32, opt_rls_adapt_f64,
+};
+use rls_core::{rls_adapt_f32, rls_adapt_f64};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_lms_adapt_f64(
+    step_size: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        lms_adapt_f64(step_size, block_size, weights, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_lms_adapt_f32(
+    step_size: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        lms_adapt_f32(step_size, block_size, weights, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_nlms_adapt_f64(
+    step_size: f64,
+    eps: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        nlms_adapt_f64(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_nlms_adapt_f32(
+    step_size: f32,
+    eps: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        nlms_adapt_f32(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_rls_adapt_f64(
+    forgetting_factor: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    p_mat: &mut [f64],
+    kalman_gain: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    let m = weights.len();
+    if block_size > 0
+        && kalman_gain.len() == m
+        && m <= 1024
+        && p_mat.len() == m * m
+        && input_signal.len() <= noise_ref.len()
+        && out.len() == input_signal.len()
+    {
+        rls_adapt_f64(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_rls_adapt_f32(
+    forgetting_factor: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    p_mat: &mut [f32],
+    kalman_gain: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    let m = weights.len();
+    if block_size > 0
+        && kalman_gain.len() == m
+        && m <= 1024
+        && p_mat.len() == m * m
+        && input_signal.len() <= noise_ref.len()
+        && out.len() == input_signal.len()
+    {
+        rls_adapt_f32(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_lms_adapt_f64(
+    step_size: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        opt_lms_adapt_f64(step_size, block_size, weights, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_lms_adapt_f32(
+    step_size: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        opt_lms_adapt_f32(step_size, block_size, weights, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_nlms_adapt_f64(
+    step_size: f64,
+    eps: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        opt_nlms_adapt_f64(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_nlms_adapt_f32(
+    step_size: f32,
+    eps: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    if block_size > 0 && input_signal.len() <= noise_ref.len() && out.len() == input_signal.len() {
+        opt_nlms_adapt_f32(step_size, eps, block_size, weights, last_denom, input_signal, noise_ref, out);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_rls_adapt_f64(
+    forgetting_factor: f64,
+    block_size: usize,
+    weights: &mut [f64],
+    p_mat: &mut [f64],
+    kalman_gain: &mut [f64],
+    last_denom: &mut f64,
+    input_signal: &[f64],
+    noise_ref: &[f64],
+    out: &mut [f64],
+) {
+    let m = weights.len();
+    if block_size > 0
+        && kalman_gain.len() == m
+        && m <= 1024
+        && p_mat.len() == m * m
+        && input_signal.len() <= noise_ref.len()
+        && out.len() == input_signal.len()
+    {
+        opt_rls_adapt_f64(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn adaptif_opt_rls_adapt_f32(
+    forgetting_factor: f32,
+    block_size: usize,
+    weights: &mut [f32],
+    p_mat: &mut [f32],
+    kalman_gain: &mut [f32],
+    last_denom: &mut f32,
+    input_signal: &[f32],
+    noise_ref: &[f32],
+    out: &mut [f32],
+) {
+    let m = weights.len();
+    if block_size > 0
+        && kalman_gain.len() == m
+        && m <= 1024
+        && p_mat.len() == m * m
+        && input_signal.len() <= noise_ref.len()
+        && out.len() == input_signal.len()
+    {
+        opt_rls_adapt_f32(
+            forgetting_factor, block_size, weights, p_mat, kalman_gain,
+            last_denom, input_signal, noise_ref, out,
+        );
+    }
+}
